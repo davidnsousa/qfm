@@ -26,7 +26,6 @@ DEFAULT_OPTIONS = {
     "descending": False,
     "details": [],           # extra columns shown: type, size, modified, created
     "thumbnails": False,     # pictures of images, PDFs, models… in the columns (bigger rows)
-    "preview": True,
     "folder_thumbnails": True,  # the preview of a folder shows thumbnails of what's in it
     "preview_layout": "tabs",  # tabs: Preview | Properties; single: properties below the preview
     "preview_tab": "preview",  # the tab last chosen

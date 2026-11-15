@@ -62,7 +62,7 @@ SHORTCUTS = [
         ("Ctrl+0", "remove the folder color"),
     ]),
     ("View", [
-        ("Space", "show / hide the preview"),
+        ("Space", "back to the preview (from Options, Actions, search or the keys)"),
         ("Ctrl+H", "show / hide hidden files"),
         ("Ctrl+R / F5", "reload"),
         ("Ctrl+I", "preview: switch between the Preview and Properties tabs"),

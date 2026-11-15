@@ -685,7 +685,7 @@ class Column(Gtk.Overlay):
             elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 self.view.activate(self)
             elif key == Gdk.KEY_space:
-                self.view.window.toggle_preview()
+                self.view.window.show_preview()
             else:
                 return False
             return True
@@ -918,6 +918,7 @@ class MillerView(Gtk.ScrolledWindow):
             names.append(select)
         self._focus_selected = select is not None
         self.truncate(-1)
+        self.get_hadjustment().set_value(0)   # a new row of columns starts from the left
         self.focus_index = 0
         self.add_column(base).pending = names
 

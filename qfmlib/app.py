@@ -84,9 +84,9 @@ def icon_button(icon_name, tooltip, toggle=False):
 
 
 class ColumnsAndSide(Gtk.Box):
-    """The columns, then the side panel (preview, search, Options…). The columns get the width
-    they need, in whole columns, while the side panel keeps at least options["preview_min"];
-    past that they scroll. The side panel takes the rest. Hidden, it leaves the rest empty.
+    """The columns, then the side panel (preview, search, Options…), always both. The columns
+    get the width they need, in whole columns, while the side panel keeps at least
+    options["preview_min"]; past that they scroll. The side panel takes the rest.
     Dragging the line between them sets preview_min: while dragging the line follows the
     pointer, and on release it settles on whole columns."""
 
@@ -95,6 +95,9 @@ class ColumnsAndSide(Gtk.Box):
         self.view, self.side, self.store = view, side, store
         self.options = store.options
         self.dragging = False
+        self._step = column_width(self.options)   # the column width _first counts in
+        self._first = 0                            # the first column in view (index)
+        self._restoring = False
         self.pack_start(view, False, False, 0)
         self.pack_start(side, False, False, 0)
         self.handle = Gtk.EventBox(visible_window=True, tooltip_text="Drag to change the preview's width")
@@ -106,34 +109,61 @@ class ColumnsAndSide(Gtk.Box):
         self.handle.connect("motion-notify-event", self._on_motion)
         self.handle.connect("button-release-event", self._on_release)
         self.pack_start(self.handle, False, False, 0)
-        side.connect("notify::visible", lambda side, _: self.handle.set_visible(side.get_visible()))
+        view.get_hadjustment().connect("value-changed", self._on_scrolled)
 
     def _preview_min(self, width):
         return max(SIDE_MIN, min(int(self.options["preview_min"]),
                                  width - column_width(self.options)))
 
     def do_get_preferred_width(self):
-        smallest = column_width(self.options) + (SIDE_MIN if self.side.get_visible() else 0)
+        smallest = column_width(self.options) + SIDE_MIN
         return smallest, smallest
+
+    def _columns_width(self, total):
+        """The width the columns get out of total: whole columns that fit, but no more than from
+        the first one in view to the last, so columns closing on the right (a file selected
+        after a folder) leave the others in place and the preview grows, instead of earlier
+        columns coming back on the left."""
+        step = column_width(self.options)
+        room = total - self._preview_min(total)
+        _, wanted = self.view.get_preferred_width()
+        if self.dragging:      # the line follows the pointer, bringing columns back on the left
+            return min(wanted, room)
+        if step != self._step and not self._restoring:   # columns got wider/narrower (Options: details)
+            self._restoring = True
+            GLib.idle_add(self._keep_first)
+        from_first = max(step, wanted - self._first * step)
+        return min(wanted, from_first, max(step, room // step * step))
+
+    def _keep_first(self):
+        """After the column width changed: the same column first in view as before."""
+        self._restoring = False
+        self._step = column_width(self.options)
+        self.view.get_hadjustment().set_value(self._first * self._step)
+        self.view._reveal()
+        self.queue_resize()
+        return False
+
+    def _on_scrolled(self, adj):
+        step = column_width(self.options)
+        if step == self._step:
+            self._first = round(adj.get_value() / step)
+        if self._columns_width(self.get_allocated_width()) != self.view.get_allocated_width():
+            self.queue_resize()
 
     def do_size_allocate(self, alloc):
         Gtk.Widget.set_allocation(self, alloc)
-        step = column_width(self.options)
-        shown = self.side.get_visible()
-        room = alloc.width - (self._preview_min(alloc.width) if shown else 0)
-        _, wanted = self.view.get_preferred_width()
-        width = min(wanted, room if self.dragging else max(step, room // step * step))
+        width = self._columns_width(alloc.width)
         part = Gdk.Rectangle()
         part.x, part.y, part.width, part.height = alloc.x, alloc.y, width, alloc.height
         self.view.size_allocate(part)
-        if shown:
-            part = Gdk.Rectangle()
-            part.x, part.y = alloc.x + width, alloc.y
-            part.width, part.height = alloc.width - width, alloc.height
-            self.side.size_allocate(part)
-            part = Gdk.Rectangle()
-            part.x, part.y, part.width, part.height = alloc.x + width, alloc.y, HANDLE, alloc.height
-            self.handle.size_allocate(part)
+        part = Gdk.Rectangle()
+        part.x, part.y = alloc.x + width, alloc.y
+        part.width, part.height = alloc.width - width, alloc.height
+        self.side.size_allocate(part)
+        part = Gdk.Rectangle()
+        part.x, part.y, part.width, part.height = alloc.x + width, alloc.y, HANDLE, alloc.height
+        self.handle.size_allocate(part)
 
     def do_draw(self, cr):
         for child in self.get_children():   # Gtk.Box's own drawing expects its own allocating
@@ -234,8 +264,6 @@ class Window(Gtk.ApplicationWindow):
         actions_button.connect("clicked", lambda *_: self.toggle_actions())
         options_button = icon_button("emblem-system-symbolic", "Options (Ctrl+,)")
         options_button.connect("clicked", lambda *_: self.toggle_options())
-        self.preview_button = icon_button("sidebar-show-right-symbolic", "Preview (Space)", toggle=True)
-        self.preview_button.connect("toggled", lambda b: self.set_preview(b.get_active()))
         toolbar.pack_start(self.sidebar_button, False, False, 0)
         toolbar.pack_start(self.location, True, True, 0)
         toolbar.pack_start(self.path_button, False, False, 0)
@@ -243,7 +271,6 @@ class Window(Gtk.ApplicationWindow):
         toolbar.pack_start(self.search_button, False, False, 0)
         toolbar.pack_start(actions_button, False, False, 0)
         toolbar.pack_start(options_button, False, False, 0)
-        toolbar.pack_start(self.preview_button, False, False, 0)
 
         # body: sidebar | columns | preview or search results
         self.sidebar = Gtk.ListBox()
@@ -316,14 +343,12 @@ class Window(Gtk.ApplicationWindow):
         self.rebuild_sidebar()
 
     def start(self):
-        """Show everything, then apply the saved sidebar/preview visibility."""
+        """Show everything, then apply the saved sidebar visibility."""
         self.show_all()
         self._quiet_toggles = True
         self.sidebar_button.set_active(self.options["sidebar"])
-        self.preview_button.set_active(self.options["preview"])
         self._quiet_toggles = False
         self.sidebar_scroller.set_visible(self.options["sidebar"])
-        self.side.set_visible(self.options["preview"])
 
     # -- navigation ----------------------------------------------------------
 
@@ -492,9 +517,9 @@ class Window(Gtk.ApplicationWindow):
         return False
 
     def refresh_preview(self):
-        if self.side.get_visible() and self.side.get_visible_child_name() == "actions":
+        if self.side.get_visible_child_name() == "actions":
             return self.refill_actions()
-        if not self.side.get_visible() or self.side.get_visible_child_name() != "preview":
+        if self.side.get_visible_child_name() != "preview":
             return
         if self.many:
             self.preview.show_many(self.many)
@@ -660,31 +685,19 @@ class Window(Gtk.ApplicationWindow):
             if row:
                 row.grab_focus()
 
-    def set_preview(self, shown):
-        if self._quiet_toggles:
-            return
-        self.options["preview"] = shown
-        self._save_soon()
-        self.side.set_visible(shown)
-        if not shown:
-            self.preview.stop_media()
-        if shown:
-            self.side.set_visible_child_name("preview")
-            self.refresh_preview()
-
-    def toggle_preview(self):
-        self.preview_button.set_active(not self.side.get_visible()
-                                       or self.side.get_visible_child_name() != "preview")
-        if self.side.get_visible_child_name() == "search":
+    def show_preview(self):
+        """Space: from Options, Actions, search or the keys back to the preview (always there)."""
+        page = self.side.get_visible_child_name()
+        if page == "search":
             self.close_search()
+        elif page != "preview":
+            self.close_keys()
 
     def switch_pane(self):
         """F6: from the columns to the side panel showing (Actions, Options, keys, search) and
         back, leaving it open."""
         if not self._in_columns():
             return self.focus_columns()
-        if not self.side.get_visible():
-            return self.flash("No side panel is open")
         page = self.side.get_visible_child_name()
         if page == "actions":
             self.focus_actions()
@@ -1007,7 +1020,6 @@ class Window(Gtk.ApplicationWindow):
             return
         self.preview.stop_media()
         self.side.set_visible_child_name("search")
-        self.side.set_visible(True)
         if column.archive is not None:
             self.search.start_archive(column, query)
         else:
@@ -1032,35 +1044,31 @@ class Window(Gtk.ApplicationWindow):
     def close_search(self):
         self.search.cancel()
         self.side.set_visible_child_name("preview")
-        self.side.set_visible(self.options["preview"])
         self.refresh_preview()
         self.focus_columns()
 
     def toggle_keys(self):
         """F1: the keyboard shortcuts in the side pane, or back to the preview."""
-        if self.side.get_visible() and self.side.get_visible_child_name() == "keys":
+        if self.side.get_visible_child_name() == "keys":
             return self.close_keys()
         self.preview.stop_media()
         self.side.set_visible_child_name("keys")
-        self.side.set_visible(True)
         self.keys.focus()
 
     def close_keys(self):
         self.side.set_visible_child_name("preview")
-        self.side.set_visible(self.options["preview"])
         self.refresh_preview()
         self.focus_columns()
 
     def toggle_options(self):
         """Ctrl+, / the gear button: the Options panel in the side pane, or back to the preview."""
-        if self.side.get_visible() and self.side.get_visible_child_name() == "options":
+        if self.side.get_visible_child_name() == "options":
             return self.close_options()
         self.preview.stop_media()
         self.side.set_visible_child_name("options")
-        self.side.set_visible(True)
         self.options_first.grab_focus()
 
-    close_options = close_keys    # (both go back to the preview, or no side pane)
+    close_options = close_keys    # (both go back to the preview)
     close_actions = close_keys
 
     def _actions_page(self):
@@ -1212,11 +1220,10 @@ class Window(Gtk.ApplicationWindow):
 
     def toggle_commands(self):
         """The Commands page in the side pane (from Run Command → Add or Edit Commands…)."""
-        if self.side.get_visible() and self.side.get_visible_child_name() == "commands":
+        if self.side.get_visible_child_name() == "commands":
             return self.close_keys()
         self.preview.stop_media()
         self.side.set_visible_child_name("commands")
-        self.side.set_visible(True)
         self._edit_command(None)
 
     def _after_action(self):
@@ -1226,11 +1233,10 @@ class Window(Gtk.ApplicationWindow):
 
     def toggle_actions(self):
         """Ctrl+K / the ☰ button: the Actions panel in the side pane, or back to the preview."""
-        if self.side.get_visible() and self.side.get_visible_child_name() == "actions":
+        if self.side.get_visible_child_name() == "actions":
             return self.close_actions()
         self.preview.stop_media()
         self.side.set_visible_child_name("actions")
-        self.side.set_visible(True)
         self.refill_actions()
         self.focus_actions()
 
@@ -1602,10 +1608,10 @@ class Window(Gtk.ApplicationWindow):
                 return False                     # the sidebar's Esc goes back to the columns
             if self.side.get_visible_child_name() == "search":
                 self.close_search()
-            elif (self.side.get_visible() and self.side.get_visible_child_name() == "actions"
+            elif (self.side.get_visible_child_name() == "actions"
                   and self.actions_pages.get_visible_child_name() != "main"):
                 self.actions_pages.set_visible_child_name("main")     # a submenu's page: back
-            elif self.side.get_visible() and self.side.get_visible_child_name() in ("keys", "options", "actions",
+            elif self.side.get_visible_child_name() in ("keys", "options", "actions",
                                                                                      "commands"):
                 self.close_keys()
             elif self.progress.cancel_all():
