@@ -22,12 +22,12 @@ SHORTCUTS = [
     ("Open", [
         ("Enter / double-click on a file", "open it with its default app"),
         ("Enter on a program or script", "asks: run it, run it in a terminal (stays open), or open it"),
-        ("Alt+1 … Alt+9", "open with another app: the numbered ones in the status bar (Enter: the default, ringed)"),
+        ("Alt+1 … Alt+9", "open with another app in the status bar (hold Alt to see the numbers; Enter: the default, ringed)"),
         ("Alt+0", "open with any other app"),
         ("Ctrl+K / ☰ button", "the Actions panel: the menu's actions as a list that follows the selection"),
         ("Ctrl+O / Menu / Copilot key / Shift+F10", "the actions menu (also right-click)"),
         ("menu: Run Command", "your own commands on the selection (Add or Edit Commands… sets them up)"),
-        ("F4 / terminal button (status bar)", "open a terminal in this folder"),
+        ("Ctrl+T / F4 / terminal button (status bar)", "open a terminal in this folder"),
         ("Ctrl+E", "show in the system file manager"),
     ]),
     ("Files", [
@@ -59,8 +59,10 @@ SHORTCUTS = [
     ]),
     ("Bookmarks and colors", [
         ("Ctrl+D", "bookmark / unbookmark the selection"),
-        ("Ctrl+1 … Ctrl+7", "folder color: red orange yellow green blue purple gray"),
-        ("Ctrl+0", "remove the folder color"),
+        ("Ctrl+1 … Ctrl+9, Ctrl+0", "open the 1st … 10th place in the sidebar: places, drives, bookmarks, "
+                                    "Frequent (hold Ctrl to see their numbers)"),
+        ("Ctrl+Shift+1 … Ctrl+Shift+7", "folder color: red orange yellow green blue purple gray"),
+        ("Ctrl+Shift+0", "remove the folder color"),
     ]),
     ("View", [
         ("Space", "back to the preview (from Options, Actions, search or the keys)"),
@@ -69,6 +71,7 @@ SHORTCUTS = [
         ("Ctrl+I", "preview: switch between the Preview and Properties tabs"),
         ("F6", "switch between the columns and the open side panel (it stays open; Esc closes it)"),
         ("Ctrl+,", "options: sorting, columns, window…"),
+        ("hold Ctrl / Alt", "each button that has a Ctrl / Alt shortcut shows its key"),
         ("F1", "this list"),
     ]),
     ("Video and audio (in the preview)", [

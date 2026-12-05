@@ -5,7 +5,7 @@ import time
 
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "qfm")
 
-# Folder colors, in menu / Ctrl+1..7 order
+# Folder colors, in menu / Ctrl+Shift+1..7 order
 COLORS = {
     "red": "#f38ba8",
     "orange": "#fab387",

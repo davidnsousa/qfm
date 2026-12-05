@@ -14,6 +14,7 @@ from .fileops import FileOps  # noqa: E402
 from .columns import APPLICATIONS, HOME, Entry, MillerView, column_width, describe, git_branch, human_date, human_size, short_path  # noqa: E402
 from .preview import GRID_LIMIT, Preview  # noqa: E402
 from .promptbar import ProgressArea, PromptBar, complete_folder, matches_hint  # noqa: E402
+from .keyhints import KeyHints  # noqa: E402
 from .keyspane import KeysPane  # noqa: E402
 from .search import SearchPane  # noqa: E402
 from .store import COLORS, Store  # noqa: E402
@@ -72,6 +73,15 @@ def step_focus(page, step):
     here = next((i for i, w in enumerate(found) if focus is w or (focus is not None and focus.is_ancestor(w))), None)
     target = 0 if here is None else min(max(here + step, 0), len(found) - 1)
     found[target].grab_focus()
+
+
+def digit_key(event):
+    """The digit key pressed (0-9), also with Shift held (where it types !, @, …), or None."""
+    if Gdk.KEY_0 <= event.keyval <= Gdk.KEY_9:
+        return event.keyval - Gdk.KEY_0
+    found, keyval, *_ = Gdk.Keymap.get_for_display(Gdk.Display.get_default()).translate_keyboard_state(
+        event.hardware_keycode, 0, event.group)
+    return keyval - Gdk.KEY_0 if found and Gdk.KEY_0 <= keyval <= Gdk.KEY_9 else None
 
 
 def icon_button(icon_name, tooltip, toggle=False):
@@ -264,6 +274,7 @@ class Window(Gtk.ApplicationWindow):
         actions_button.connect("clicked", lambda *_: self.toggle_actions())
         options_button = icon_button("emblem-system-symbolic", "Options (Ctrl+,)")
         options_button.connect("clicked", lambda *_: self.toggle_options())
+        self.actions_button, self.options_button = actions_button, options_button
         toolbar.pack_start(self.sidebar_button, False, False, 0)
         toolbar.pack_start(self.location, True, True, 0)
         toolbar.pack_start(self.path_button, False, False, 0)
@@ -326,7 +337,8 @@ class Window(Gtk.ApplicationWindow):
         self.update_notice = Gtk.Label(label="update available: git pull and run install.sh", no_show_all=True)
         self.update_notice.get_style_context().add_class("qfm-update-notice")
         status.pack_start(self.update_notice, False, False, 0)
-        terminal = icon_button("utilities-terminal-symbolic", "Open a terminal here (F4)")
+        terminal = icon_button("utilities-terminal-symbolic", "Open a terminal here (Ctrl+T or F4)")
+        self.terminal_button = terminal
         terminal.get_style_context().add_class("qfm-app")
         terminal.connect("clicked", lambda *_: self.open_terminal_here())
         status.pack_start(terminal, False, False, 0)
@@ -337,8 +349,12 @@ class Window(Gtk.ApplicationWindow):
         layout.pack_start(self.progress, False, False, 0)
         layout.pack_start(self.prompt, False, False, 0)
         layout.pack_start(status, False, False, 0)
-        self.add(layout)
+        overlay = Gtk.Overlay()
+        overlay.add(layout)
+        self.add(overlay)
         self.connect("key-press-event", self._on_key)
+        self.key_hints = KeyHints(self, overlay, {Gdk.ModifierType.CONTROL_MASK: self._ctrl_hints,
+                                                  Gdk.ModifierType.MOD1_MASK: self._alt_hints})
         self.connect("delete-event", self._on_delete)
         # the mouse's back / forward (side) buttons, caught before the lists under the pointer
         self._side_buttons = Gtk.GestureMultiPress.new(self)
@@ -591,6 +607,18 @@ class Window(Gtk.ApplicationWindow):
         pointer = self.get_display().get_default_seat().get_pointer()
         return self.get_window().get_device_position(pointer)[3]
 
+    def numbered_rows(self):
+        """The sidebar rows Ctrl+1…9, Ctrl+0 open, top to bottom: places, drives, bookmarks, Frequent."""
+        rows = [r for r in self.sidebar.get_children() if r.path or getattr(r, "volume", None) is not None]
+        return rows[:10]
+
+    def open_sidebar_row(self, n):
+        """Ctrl+n (Ctrl+0: the 10th): open the nth place in the sidebar."""
+        rows = self.numbered_rows()
+        if n > len(rows):
+            return self.flash(f"The sidebar has {len(rows)} places - Ctrl+1…{len(rows)}", error=True)
+        self._on_sidebar_activated(self.sidebar, rows[n - 1])
+
     def open_with_number(self, n):
         """Alt+n: open the selection with the nth app other than the default (that's Enter), as
         numbered in the status bar (Alt+0: choose any app)."""
@@ -773,6 +801,7 @@ class Window(Gtk.ApplicationWindow):
                 image = self.icons.image(self.icons.for_entry(entry, self.store.colors))
                 row.set_tooltip_text(short_path(path))
         box.pack_start(image, False, False, 0)
+        row.icon = image       # (where its Ctrl+number badge goes)
         box.pack_start(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
         if section in ("bookmarks", "frequent"):
             remove = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
@@ -804,7 +833,8 @@ class Window(Gtk.ApplicationWindow):
         row = Gtk.ListBoxRow()
         row.path, row.section, row.volume = device["path"], "devices", device["volume"]
         box = Gtk.Box(spacing=8)
-        box.pack_start(Gtk.Image.new_from_gicon(device["icon"], Gtk.IconSize.MENU), False, False, 0)
+        row.icon = Gtk.Image.new_from_gicon(device["icon"], Gtk.IconSize.MENU)
+        box.pack_start(row.icon, False, False, 0)
         label = Gtk.Label(label=device["name"], xalign=0, ellipsize=Pango.EllipsizeMode.END)
         if device["path"] is None:
             label.get_style_context().add_class("qfm-preview-key")     # not mounted yet
@@ -1137,6 +1167,7 @@ class Window(Gtk.ApplicationWindow):
         close.set_relief(Gtk.ReliefStyle.NONE)
         close.set_tooltip_text("Close (Ctrl+K or Esc)")
         close.connect("clicked", lambda *_: self.close_actions())
+        self.actions_close = close
         header.pack_start(self.actions_title, True, True, 0)
         header.pack_start(close, False, False, 0)
         # "main": the actions; one more page per submenu (Open With, Folder Color…)
@@ -1585,6 +1616,8 @@ class Window(Gtk.ApplicationWindow):
                 self.toggle_sidebar()
             elif lower == Gdk.KEY_d:
                 self.toggle_bookmark()
+            elif lower == Gdk.KEY_t:
+                self.open_terminal_here()
             elif lower == Gdk.KEY_h:
                 self.hidden_check.set_active(not self.hidden_check.get_active())
             elif lower == Gdk.KEY_i:
@@ -1619,16 +1652,17 @@ class Window(Gtk.ApplicationWindow):
                 self.fileops.copy(cut=True)
             elif lower == Gdk.KEY_v:
                 self.fileops.paste()
-            elif Gdk.KEY_1 <= key <= Gdk.KEY_1 + len(COLORS) - 1:
-                self.set_color(list(COLORS)[key - Gdk.KEY_1])
-            elif key == Gdk.KEY_0:
-                self.set_color(None)
+            elif Gdk.KEY_0 <= key <= Gdk.KEY_9:
+                self.open_sidebar_row(key - Gdk.KEY_0 or 10)
             else:
                 return False
             return True
         if mods == ctrl | shift and not typing:
             lower = Gdk.keyval_to_lower(key)
-            if lower == Gdk.KEY_c and self.chosen():
+            digit = digit_key(event)
+            if digit is not None and digit <= len(COLORS):
+                self.set_color(list(COLORS)[digit - 1] if digit else None)
+            elif lower == Gdk.KEY_c and self.chosen():
                 actions.copy_path(self, self.chosen())
             elif lower == Gdk.KEY_n and self._in_columns():
                 self.fileops.new_folder()
@@ -1695,6 +1729,28 @@ class Window(Gtk.ApplicationWindow):
         else:
             return False
         return True
+
+    def _ctrl_hints(self):
+        """The buttons on screen that have a Ctrl shortcut, and its key (shown while Ctrl is held)."""
+        hints = [(row.icon, str((i + 1) % 10)) for i, row in enumerate(self.numbered_rows())]
+        hints += [(self.sidebar_button, "B"), (self.path_button, "L"), (self.search_button, "F"),
+                 (self.actions_button, "K"), (self.options_button, ","),
+                 (self.actions_close, "K"), (self.terminal_button, "T")]
+        if self.preview.tabbed:
+            hints += [(b, "I") for b in self.preview.tab_buttons.values() if not b.get_active()]
+        if self.preview.media_active:
+            hints += [(self.preview.play_button, "P"), (self.preview.mute_button, "M")]
+        return hints
+
+    def _alt_hints(self):
+        """Alt+number on the apps that open the selection; Alt+↑ on the parent folder's crumb."""
+        if isinstance(self.get_focus(), Gtk.Entry):
+            return []           # Alt+number and Alt+↑ don't apply while typing
+        hints = [(button, str(number)) for button, number in self.apps.numbered]
+        crumbs = [c for c in self.crumbs.get_children() if isinstance(c, Gtk.Button)]
+        if len(crumbs) > 1 and self._in_columns():
+            hints.append((crumbs[-2], "↑"))
+        return hints
 
     def _on_delete(self, *_):
         if self.progress.get_children() or self.fileops.running():

@@ -569,9 +569,9 @@ def fill_actions(menu, win, entry, entries):
         current = {win.store.colors.get(e.path) for e in folders}
         for i, name in enumerate(COLORS):
             mark = "  ✓" if current == {name} else ""
-            colors.item(name.capitalize() + mark, lambda n=name: win.set_color(n), key=Gdk.KEY_1 + i, mods=ctrl,
+            colors.item(name.capitalize() + mark, lambda n=name: win.set_color(n), key=Gdk.KEY_1 + i, mods=ctrl | Gdk.ModifierType.SHIFT_MASK,
                         surface=win.icons.surface(win.icons.get("inode/directory", 16, name)))
-        colors.item("None", lambda: win.set_color(None), key=Gdk.KEY_0, mods=ctrl,
+        colors.item("None", lambda: win.set_color(None), key=Gdk.KEY_0, mods=ctrl | Gdk.ModifierType.SHIFT_MASK,
                     surface=win.icons.surface(win.icons.get("inode/directory", 16)))
 
 
@@ -586,6 +586,7 @@ class AppRow(Gtk.Box):
         super().__init__(spacing=2)
         self.win = win
         self.token = 0
+        self.numbered = []    # (button, n): Alt+n opens with it (badges while Alt is held)
 
     def show_for(self, entries):
         """Name-based types now; for one file, its sniffed type once read (if it differs)."""
@@ -608,6 +609,7 @@ class AppRow(Gtk.Box):
     def _build(self, entries, types):
         for child in self.get_children():
             child.destroy()
+        self.numbered = []
         if not entries:
             return
         default, apps = apps_for(types)
@@ -645,13 +647,9 @@ class AppRow(Gtk.Box):
                     button.get_style_context().add_class("qfm-default-app")
                 button.connect("clicked", lambda _, a=app: launch(win, a, entries))
             image.set_pixel_size(self.SIZE)
-            overlay = Gtk.Overlay()
-            overlay.add(image)
             if number is not None and number <= 9:
-                badge = Gtk.Label(label=str(number), halign=Gtk.Align.END, valign=Gtk.Align.END)
-                badge.get_style_context().add_class("qfm-app-number")
-                overlay.add_overlay(badge)
-            button.add(overlay)
+                self.numbered.append((button, number))     # its number shows while Alt is held
+            button.add(image)
             button.get_style_context().add_class("qfm-app")
             self.pack_start(button, False, False, 0)
         self.show_all()
