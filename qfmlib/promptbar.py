@@ -1,7 +1,8 @@
 """The prompt bar: every question qfm asks (a name, a confirmation, a folder, an app) appears
-as a bar above the status bar instead of a dialog window. Enter answers, Esc cancels, and
-each button answers to the first letter of its name (the next free one if two start alike):
-Alt+letter, or the letter alone when there's nothing to type. Holding Alt shows the letters. One question at a time - asking another replaces it. The callbacks get the answer and return an
+as a bar above the status bar instead of a dialog window. Enter answers, Esc cancels; y says
+yes and n cancels, always, and a question with several answers (keep both / replace / skip)
+has each answer on the first letter of its name. Alt+letter, or the letter alone when there's
+nothing to type. Holding Alt shows the letters. One question at a time - asking another replaces it. The callbacks get the answer and return an
 error message to show in the bar (it stays open), or None (it closes)."""
 import os
 
@@ -71,10 +72,18 @@ class PromptBar(Gtk.Revealer):
         return [self.ok_button] + rest + [self.cancel_button]
 
     def _assign_keys(self):
-        """Each button: the first letter of its name; if that's taken, the first letter of one
-        of its other words (capitalized ones first: "Run in Terminal" → t), else its next letter."""
-        taken = set()
-        for button in self._buttons():
+        """Cancel is always n. A yes-or-no question's answer is y; with several answers, each
+        is the first letter of its name - if that's taken, the first letter of one of its other
+        words (capitalized ones first: "Run in Terminal" → t), else its next letter."""
+        buttons = self._buttons()
+        several = any(getattr(b, "answer", False) for b in buttons)
+        self.cancel_button.key = "n"
+        if not several:
+            self.ok_button.key = "y"
+        taken = {"y", "n"}
+        for button in buttons:
+            if button in (self.cancel_button, self.ok_button if not several else None):
+                continue
             label = button.get_label() or ""
             words = label.split()
             candidates = ([w[0] for w in words[:1]] + [w[0] for w in words[1:] if w[0].isupper()]
@@ -130,10 +139,12 @@ class PromptBar(Gtk.Revealer):
             changed()
         self._show(entries[0])
 
-    def choose(self, text, choices, detail=None, icon=None):
+    def choose(self, text, choices, detail=None, icon=None, again=None):
         """One of several answers: choices = [(key letter, button label, callback)], the first
         is what Enter picks. The letter keys (and Alt+letter) pick too. detail: a line that
-        helps choose (shown dimmed after the question)."""
+        helps choose (shown dimmed after the question). again: the key that asked, which picks
+        the first answer when pressed again (Delete, Delete)."""
+        self._again = again
         middle = self._start("choice", text, choices[0][1], lambda: choices[0][2](), icon=icon)
         if detail:      # under the question
             note = Gtk.Label(label=detail, xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -141,6 +152,7 @@ class PromptBar(Gtk.Revealer):
             self.title_box.pack_start(note, False, False, 0)
         for key, label, callback in reversed(choices[1:]):      # (the first is the OK button)
             button = key_button(label)
+            button.answer = True            # (one of several answers: keeps its own letter)
             button.connect("clicked", lambda _, c=callback: self._pick(c))
             middle.pack_end(button, False, False, 0)
         self._value = lambda: ()
@@ -241,6 +253,9 @@ class PromptBar(Gtk.Revealer):
         if key == Gdk.KEY_Escape and mods == 0:
             self.cancel()
             return True
+        if self.kind == "choice" and mods == 0 and key == getattr(self, "_again", None):
+            self.accept()
+            return True
         alt = Gdk.ModifierType.MOD1_MASK
         nothing_to_type = self.kind in ("choice", "confirm")
         if mods == alt or (mods == 0 and nothing_to_type):
@@ -249,9 +264,7 @@ class PromptBar(Gtk.Revealer):
             if button is not None:
                 button.clicked()
                 return True
-            if self.kind == "confirm" and letter in "yn":      # (y / n still answer too)
-                self.accept() if letter == "y" else self.cancel()
-                return True
+
         if (self.kind == "folder" and mods == Gdk.ModifierType.CONTROL_MASK
                 and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)):
             self.use_current_folder()
@@ -282,6 +295,8 @@ class PromptBar(Gtk.Revealer):
         for child in self.box.get_children():
             child.destroy()
         self.kind, self._on_ok = kind, on_ok
+        if kind != "choice":
+            self._again = None
         title = Gtk.Label(label=label, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=60)
         title.get_style_context().add_class("qfm-prompt-label")
         middle = Gtk.Box(spacing=6)

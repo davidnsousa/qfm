@@ -1054,7 +1054,11 @@ class Window(Gtk.ApplicationWindow):
         if not ok:
             return
         if row.path == trash.FILES:
-            self.fileops.trash_paths(paths)
+            what = f"“{os.path.basename(paths[0])}”" if len(paths) == 1 else f"{len(paths)} items"
+            self.prompt.choose(f"Move {what} to the trash?", [
+                ("m", "Move to Trash", lambda: self.fileops.trash_paths(paths))],
+                detail="Ctrl+Z brings it back",
+                icon=self.fileops._icon_of(paths[0]) if len(paths) == 1 else None, again=Gdk.KEY_Delete)
         else:
             self.fileops.transfer("cut" if action == Gdk.DragAction.MOVE else "copy", paths, row.path)
 

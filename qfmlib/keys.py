@@ -38,12 +38,12 @@ SHORTCUTS = [
         ("Ctrl+Shift+D", "duplicate: a copy next to it, “name (copy)”"),
         ("Ctrl+Shift+V", "paste as link: symbolic links to what was copied (the menu also has Make Link)"),
         ("Ctrl+Shift+N", "new folder"),
-        ("Delete", "move to the trash"),
+        ("Delete", "move to the trash - asks: Enter, y or Delete again confirms (Ctrl+Z brings it back)"),
         ("Shift+Delete", "delete permanently (asks y / n)"),
         ("Ctrl+Shift+C", "copy the path(s) as text"),
         ("drag onto a folder", "move (same disk) or copy; hold Ctrl to copy, Shift to move"),
         ("drag onto the sidebar", "into that place, drive or bookmark; onto Trash trashes it"),
-        ("k / r / s / c", "a name already exists: keep both / replace (old one to the trash) / skip - it shows which is newer"),
+        ("k / r / s / n", "a name already exists: keep both / replace (old one to the trash) / skip / cancel - it shows which is newer"),
         ("Esc (while copying)", "cancel the copy or move"),
     ]),
     ("Trash and drives (sidebar)", [
@@ -89,8 +89,8 @@ SHORTCUTS = [
     ("Questions bar", [
         ("Enter", "answer"),
         ("Esc", "cancel"),
-        ("d / c (or y / n)", "delete permanently / cancel. Every button of the questions bar answers to its first letter "
-                              "(Alt+letter while typing); hold Alt to see them"),
+        ("y / n", "yes / cancel, in every question (Alt+Y / Alt+N while typing a name); with several answers, "
+                  "each is its first letter. Hold Alt to see them"),
         ("Tab", "complete a folder name (Extract To)"),
         ("Ctrl+Enter", "take the folder you've moved to in the columns (Extract To)"),
     ]),

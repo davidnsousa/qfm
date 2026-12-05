@@ -633,6 +633,13 @@ class FileOps:
             return self.delete()        # already in the trash: Delete deletes for good (asks)
         if not targets or not self._writable():
             return
+        what = f"“{targets[0].display}”" if len(targets) == 1 else f"{len(targets)} items"
+        self.win.prompt.choose(f"Move {what} to the trash?", [
+            ("m", "Move to Trash", lambda: self._trash(targets, column))],
+            detail="Ctrl+Z brings it back", icon=self._icon_of(targets[0].path) if len(targets) == 1 else None,
+            again=Gdk.KEY_Delete)
+
+    def _trash(self, targets, column):
         neighbour = self._neighbour(column, targets)
         failed, trashed = None, []
         for e in targets:
