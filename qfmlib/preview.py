@@ -283,6 +283,7 @@ class Preview(Gtk.Box):
         self.picture = None          # Pixbuf or cairo.ImageSurface drawn on the canvas
         self.picture_top = False     # PDFs sit at the top, images in the middle
         self.pdf = None              # [path, page count, page shown] while a PDF is previewed
+        self.focused = False         # enlarged to the whole window (F11): just the preview, no properties
         self._animation_timer = 0
 
         self.title = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True)
@@ -687,14 +688,14 @@ class Preview(Gtk.Box):
         icon, with a summary line - or the properties. One panel: everything."""
         has = self.stack.get_visible_child_name() != "icon"
         tabbed, tab = self.tabbed, self.window.store.options["preview_tab"]
-        show_preview = not tabbed or tab == "preview"
-        show_props = not tabbed or tab == "properties"
-        self.tabs.set_visible(tabbed)
-        self.preview_heading.set_visible(not tabbed)
-        self.props_heading.set_visible(not tabbed)
+        show_preview = not tabbed or tab == "preview" or self.focused
+        show_props = (not tabbed or tab == "properties") and not self.focused
+        self.tabs.set_visible(tabbed and not self.focused)
+        self.preview_heading.set_visible(not tabbed and not self.focused)
+        self.props_heading.set_visible(not tabbed and not self.focused)
         self.stack.set_visible(show_preview)
         self.pager.set_visible(show_preview and self.pages > 1 and self.stack.get_visible_child_name() == "picture")
-        self.summary.set_visible(tabbed and tab == "preview" and bool(self.summary.get_text()))
+        self.summary.set_visible((tabbed and tab == "preview" or self.focused) and bool(self.summary.get_text()))
         self.info.set_visible(show_props)
         self.perms.set_visible(show_props and self._perm_path is not None)
         big = has and show_preview
@@ -709,10 +710,17 @@ class Preview(Gtk.Box):
             self._pane_height = height
             self._size_view()
 
+    def set_focused(self, focused):
+        self.focused = focused
+        self.layout_tabs()
+        self.canvas.queue_draw()
+
     def _size_view(self):
         height = getattr(self, "_pane_height", 0)
         big = self.stack.get_visible_child_name() != "icon"
-        if big and height and self.tabbed:
+        if big and height and self.focused:
+            wanted = max(150, height - 110)     # all of it but the title, summary (and page bar)
+        elif big and height and self.tabbed:
             wanted = max(150, height - 150)     # the tab is all preview (title, tabs, summary aside)
         else:
             wanted = max(150, int(height * 0.5)) if big and height else -1
@@ -1047,7 +1055,8 @@ class Preview(Gtk.Box):
             return
         width, height = picture.get_width(), picture.get_height()
         area_width, area_height = area.get_allocated_width(), area.get_allocated_height()
-        scale = min(area_width / width, area_height / height, 1.0)
+        # never bigger than it is - except enlarged (F11), where it fills the space
+        scale = min(area_width / width, area_height / height, 1.0 if not self.focused else 16.0)
         x = (area_width - width * scale) / 2
         y = 0 if self.picture_top else (area_height - height * scale) / 2
         cr.translate(x, y)

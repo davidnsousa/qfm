@@ -69,6 +69,7 @@ SHORTCUTS = [
         ("Ctrl+H", "show / hide hidden files"),
         ("Ctrl+R / F5", "reload"),
         ("Ctrl+I", "preview: switch between the Preview and Properties tabs"),
+        ("Ctrl+G / F11 / ⛶ button", "enlarge the preview to the whole window (↑ ↓ still go through the files); Esc returns"),
         ("F6", "switch between the columns and the open side panel (it stays open; Esc closes it)"),
         ("Ctrl+,", "options: sorting, columns, window…"),
         ("hold Ctrl / Alt", "each button that has a Ctrl / Alt shortcut shows its key"),

@@ -105,6 +105,7 @@ class ColumnsAndSide(Gtk.Box):
         self.view, self.side, self.store = view, side, store
         self.options = store.options
         self.dragging = False
+        self.side_only = False      # the preview enlarged (F11): the columns stay, out of sight
         self._step = column_width(self.options)   # the column width _first counts in
         self._first = 0                            # the first column in view (index)
         self._restoring = False
@@ -161,8 +162,24 @@ class ColumnsAndSide(Gtk.Box):
         if self._columns_width(self.get_allocated_width()) != self.view.get_allocated_width():
             self.queue_resize()
 
+    def set_side_only(self, side_only):
+        self.side_only = side_only
+        self.queue_resize()
+
     def do_size_allocate(self, alloc):
         Gtk.Widget.set_allocation(self, alloc)
+        if self.side_only:
+            # the columns (and the line) just left of the window, out of sight - not hidden,
+            # which would take the keyboard from them - and the side panel everywhere
+            width = self._columns_width(alloc.width)
+            part = Gdk.Rectangle()
+            part.x, part.y, part.width, part.height = alloc.x - width - HANDLE - 100, alloc.y, width, alloc.height
+            self.view.size_allocate(part)
+            part = Gdk.Rectangle()
+            part.x, part.y, part.width, part.height = alloc.x - HANDLE - 100, alloc.y, HANDLE, alloc.height
+            self.handle.size_allocate(part)
+            self.side.size_allocate(alloc)
+            return
         width = self._columns_width(alloc.width)
         part = Gdk.Rectangle()
         part.x, part.y, part.width, part.height = alloc.x, alloc.y, width, alloc.height
@@ -280,6 +297,10 @@ class Window(Gtk.ApplicationWindow):
         toolbar.pack_start(self.path_button, False, False, 0)
         toolbar.pack_start(self.filter_revealer, False, False, 0)
         toolbar.pack_start(self.search_button, False, False, 0)
+        self.focus_button = icon_button("view-fullscreen-symbolic",
+                                        "Enlarge the preview to the whole window (Ctrl+G or F11) - Esc returns", toggle=True)
+        self.focus_button.connect("toggled", lambda b: self.focus_preview(b.get_active()))
+        toolbar.pack_start(self.focus_button, False, False, 0)
         toolbar.pack_start(actions_button, False, False, 0)
         toolbar.pack_start(options_button, False, False, 0)
 
@@ -356,6 +377,7 @@ class Window(Gtk.ApplicationWindow):
         layout.pack_start(self.progress, False, False, 0)
         layout.pack_start(self.prompt, False, False, 0)
         layout.pack_start(status, False, False, 0)
+        self.status_bar = status
         overlay = Gtk.Overlay()
         overlay.add(layout)
         self.add(overlay)
@@ -726,6 +748,19 @@ class Window(Gtk.ApplicationWindow):
             row = self.sidebar.get_selected_row() or self.sidebar.get_row_at_index(0)
             if row:
                 row.grab_focus()
+
+    def focus_preview(self, focused):
+        """The preview enlarged to the whole window (F11 / the toolbar's ⛶), or back (Esc).
+        The columns keep the keyboard: ↑ ↓ still go through the files."""
+        if focused:
+            self.show_preview()
+            focus = self.get_focus()
+            if focus is None or not focus.is_ancestor(self.view):
+                self.focus_columns()
+        self.sidebar_scroller.set_visible(self.options["sidebar"] and not focused)
+        self.status_bar.set_visible(not focused)
+        self.inner.set_side_only(focused)
+        self.preview.set_focused(focused)
 
     def show_preview(self):
         """Space: from Options, Actions, search or the keys back to the preview (always there)."""
@@ -1595,6 +1630,12 @@ class Window(Gtk.ApplicationWindow):
         if key == Gdk.KEY_F1 and mods == 0:
             self.toggle_keys()
             return True
+        if key == Gdk.KEY_F11 and mods == 0:
+            self.focus_button.set_active(not self.focus_button.get_active())
+            return True
+        if key == Gdk.KEY_Escape and mods == 0 and self.focus_button.get_active():
+            self.focus_button.set_active(False)
+            return True
         if key == Gdk.KEY_F6 and mods == 0:
             self.switch_pane()
             return True
@@ -1608,6 +1649,8 @@ class Window(Gtk.ApplicationWindow):
                 self.toggle_options()
             elif lower == Gdk.KEY_k:
                 self.toggle_actions()
+            elif lower == Gdk.KEY_g:
+                self.focus_button.set_active(not self.focus_button.get_active())
             elif lower in (Gdk.KEY_q, Gdk.KEY_w):
                 self.close()
             elif typing:
@@ -1744,7 +1787,8 @@ class Window(Gtk.ApplicationWindow):
         hints = [(row.icon, str((i + 1) % 10)) for i, row in enumerate(self.numbered_rows())]
         hints += [(self.sidebar_button, "B"), (self.path_button, "L"), (self.search_button, "F"),
                  (self.actions_button, "K"), (self.options_button, ","),
-                 (self.actions_close, "K"), (self.terminal_button, "T"), (self.hidden_button, "H")]
+                 (self.actions_close, "K"), (self.terminal_button, "T"), (self.hidden_button, "H"),
+                 (self.focus_button, "G")]
         if self.preview.tabbed:
             hints += [(b, "I") for b in self.preview.tab_buttons.values() if not b.get_active()]
         if self.preview.media_active:
