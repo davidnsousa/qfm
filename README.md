@@ -14,10 +14,10 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
   search or the keys).
 - Opens as a floating window in the centre of the screen: Esc closes it, and it closes
   after opening something. It can also run as a normal window.
-- Places (Home, Applications, Computer, Trash), removable drives, and bookmarks (× or
+- Places (Home, Applications, Computer, Trash), removable drives, and bookmarks (Delete or
   right-click to remove them).
 - Frequent: the 5 folders you open files in most, often and lately (dragging files out
-  counts too). × removes one until you use it again a few times. Can be turned off or
+  counts too). Removing one keeps it off until you use it again a few times. Can be turned off or
   cleared in Options.
 - Alt+← and Alt+→ (or the mouse's back and forward buttons) go back and forward through
   the places you jumped to.

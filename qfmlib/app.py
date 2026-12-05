@@ -810,15 +810,6 @@ class Window(Gtk.ApplicationWindow):
         box.pack_start(image, False, False, 0)
         row.icon = image       # (where its Ctrl+number badge goes)
         box.pack_start(Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
-        if section in ("bookmarks", "frequent"):
-            remove = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
-            remove.set_relief(Gtk.ReliefStyle.NONE)
-            remove.set_can_focus(False)
-            remove.set_tooltip_text("Remove this bookmark (Delete)" if section == "bookmarks" else
-                                    "Remove from Frequent (Delete) - it comes back if you keep using it")
-            remove.get_style_context().add_class("qfm-unbookmark")
-            remove.connect("clicked", lambda *_: self.remove_sidebar_row(section, path))
-            box.pack_start(remove, False, False, 0)
         row.add(box)
         self.sidebar.add(row)
 
@@ -923,7 +914,7 @@ class Window(Gtk.ApplicationWindow):
         return False
 
     def remove_sidebar_row(self, section, path, refocus=False):
-        """A bookmark or a Frequent folder taken off the sidebar (its ×, its right-click menu,
+        """A bookmark or a Frequent folder taken off the sidebar (its right-click menu,
         Delete there). A Frequent folder's score starts again from zero."""
         if section == "bookmarks" and path not in self.store.bookmarks:
             return
@@ -1459,7 +1450,8 @@ class Window(Gtk.ApplicationWindow):
                                                self.rebuild_sidebar()))
         box.pack_start(frequent, False, False, 0)
         note(f"The {FREQUENT_COUNT} folders you open files in most, often and lately. "
-             "Dragging files out counts too. × removes one until you've used it again a few times.")
+             "Dragging files out counts too. Removing one (Delete or right-click in the sidebar) "
+             "keeps it off until you've used it again a few times.")
         clear = Gtk.Button(label="Clear the history", halign=Gtk.Align.START, margin_start=24)
 
         def clear_history(*_):
