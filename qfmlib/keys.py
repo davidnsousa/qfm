@@ -33,7 +33,7 @@ SHORTCUTS = [
     ("Files", [
         ("Ctrl+C / Ctrl+X / Ctrl+V", "copy / cut / paste into the current folder (other file managers too)"),
         ("Ctrl+Z", "undo the last rename, move, copy, trash, restore, new folder, compress or extract"),
-        ("F2", "rename; with several selected: find / replace, or a new name with # (number) and * (old name)"),
+        ("F2", "rename right in its row (Enter / Esc); with several selected: find / replace, or a new name with # (number) and * (old name)"),
         ("Ctrl+N", "new file (the menu also has New From Template: common files, or yours in ~/Templates)"),
         ("Ctrl+Shift+D", "duplicate: a copy next to it, “name (copy)”"),
         ("Ctrl+Shift+V", "paste as link: symbolic links to what was copied (the menu also has Make Link)"),
@@ -43,7 +43,7 @@ SHORTCUTS = [
         ("Ctrl+Shift+C", "copy the path(s) as text"),
         ("drag onto a folder", "move (same disk) or copy; hold Ctrl to copy, Shift to move"),
         ("drag onto the sidebar", "into that place, drive or bookmark; onto Trash trashes it"),
-        ("k / r / s", "a name already exists: keep both / replace (old one to the trash) / skip"),
+        ("k / r / s / c", "a name already exists: keep both / replace (old one to the trash) / skip - it shows which is newer"),
         ("Esc (while copying)", "cancel the copy or move"),
     ]),
     ("Trash and drives (sidebar)", [
@@ -89,7 +89,8 @@ SHORTCUTS = [
     ("Questions bar", [
         ("Enter", "answer"),
         ("Esc", "cancel"),
-        ("y / n", "confirm / refuse deleting permanently"),
+        ("d / c (or y / n)", "delete permanently / cancel. Every button of the questions bar answers to its first letter "
+                              "(Alt+letter while typing); hold Alt to see them"),
         ("Tab", "complete a folder name (Extract To)"),
         ("Ctrl+Enter", "take the folder you've moved to in the columns (Extract To)"),
     ]),

@@ -11,7 +11,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import archive, clipboard, templates, trash as trashcan
 from .transfer import Job
-from .columns import short_path
+from .columns import Entry, human_date, human_size, short_path
 
 
 def unique_name(folder, name, is_dir):
@@ -49,6 +49,18 @@ def batch_names(entries, find, replace):
     return names
 
 
+def name_problem(folder, name, current=None):
+    """What's wrong with naming something name in folder (as they type), or None. current: the
+    name it has now (keeping it is fine)."""
+    if name == current:
+        return None
+    if name_error(name):
+        return name_error(name)
+    if os.path.lexists(os.path.join(folder, name)):
+        return f"{name} already exists here"
+    return None
+
+
 def name_error(name):
     """Why name can't be a file name, or None."""
     if not name:
@@ -56,6 +68,36 @@ def name_error(name):
     if "/" in name or name in (".", ".."):
         return f"“{name}” isn't a valid name"
     return None
+
+
+def compare_clashes(sources, dest):
+    """What helps choose between replacing and keeping both: for one item, both versions'
+    size and date and which is newer; for several, how many of the incoming ones are newer."""
+    def stat(path):
+        try:
+            return os.stat(path)
+        except OSError:
+            return None
+
+    pairs = [(stat(s), stat(os.path.join(dest, os.path.basename(s)))) for s in sources]
+    pairs = [(new, old) for new, old in pairs if new and old]
+    if not pairs:
+        return None
+    if len(sources) == 1:
+        new, old = pairs[0]
+        def describe(st, path):
+            return ("folder" if os.path.isdir(path) else human_size(st.st_size)) + ", " + human_date(st.st_mtime)
+        verdict = ("incoming is newer" if new.st_mtime > old.st_mtime + 1 else
+                   "incoming is older" if old.st_mtime > new.st_mtime + 1 else "same date")
+        if new.st_size == old.st_size and not os.path.isdir(sources[0]):
+            verdict += ", same size"
+        return (f"{verdict}  ·  incoming: {describe(new, sources[0])}  ·  "
+                f"there: {describe(old, os.path.join(dest, os.path.basename(sources[0])))}")
+    newer = sum(1 for new, old in pairs if new.st_mtime > old.st_mtime + 1)
+    older = sum(1 for new, old in pairs if old.st_mtime > new.st_mtime + 1)
+    parts = [f"{n} {what}" for n, what in ((newer, "newer"), (older, "older"),
+                                           (len(pairs) - newer - older, "same date")) if n]
+    return "incoming, compared with the ones there: " + ", ".join(parts)
 
 
 def in_background(win, busy, work, done):
@@ -175,7 +217,9 @@ class FileOps:
             created = os.path.join(dest, name)
             self._record(f"new folder {name}", lambda: os.rmdir(created))   # (only while it's empty)
 
-        self.win.prompt.ask_text("New folder:", unique_name(dest, "New Folder", True), create, "Create")
+        self.win.prompt.ask_text("New folder:", unique_name(dest, "New Folder", True), create, "Create",
+                                 check=lambda name: name_problem(dest, name),
+                                 icon=Gtk.Image.new_from_icon_name("folder-new-symbolic", Gtk.IconSize.MENU))
 
     def new_file(self, template=None):
         """An empty file, or one from template - (name, source) from templates.available(): a path
@@ -210,7 +254,9 @@ class FileOps:
         stem = initial if is_dir else os.path.splitext(initial)[0]
         name = unique_name(dest, initial, is_dir)
         self.win.prompt.ask_text("New file:" if not template else f"New from “{initial}”:", name, create,
-                                 "Create", select=(0, len(stem) if name == initial else -1))
+                                 "Create", select=(0, len(stem) if name == initial else -1),
+                                 check=lambda name: name_problem(dest, name),
+                                 icon=Gtk.Image.new_from_icon_name("document-new-symbolic", Gtk.IconSize.MENU))
 
     def customize_templates(self):
         """Create the templates folder with qfm's templates in it, to edit, and go there."""
@@ -324,9 +370,14 @@ class FileOps:
                 self.win.store.rename_path(new_path, entry.path)
             self._record(f"renaming {entry.name} to {name}", undo)
 
+        check = lambda name: name_problem(folder, name, entry.name)    # noqa: E731
+        # right in its row, where it's listed; else (search results…) in the questions bar
+        home = next((c for c in self.win.view.columns if c.path == folder and c.archive is None), None)
+        if home is not None and home.start_rename(entry, rename, check):
+            return
         stem = entry.name if entry.is_dir else os.path.splitext(entry.name)[0]
         self.win.prompt.ask_text(f"Rename “{entry.display}” to:", entry.name, rename, "Rename",
-                                 select=(0, len(stem) or -1))
+                                 select=(0, len(stem) or -1), check=check, icon=self._icon_of(entry.path))
 
     def rename_many(self, targets):
         """F2 with several selected: find and replace in their names, or a new name for all with
@@ -468,7 +519,14 @@ class FileOps:
             ("k", "Keep both", lambda: self._start_transfer(mode, sources, dest, clip, "keep")),
             ("r", "Replace", lambda: self._start_transfer(mode, sources, dest, clip, "replace")),
             ("s", "Skip", lambda: self._start_transfer(mode, sources, dest, clip, "skip")),
-        ])
+        ], detail=compare_clashes(clashes, dest), icon=self._icon_of(clashes[0]) if len(clashes) == 1 else None)
+
+    def _icon_of(self, path):
+        """A small image of the file or folder at path (for the questions bar), or None."""
+        entry = Entry.from_path(path)
+        if entry is None:
+            return None
+        return self.win.icons.image(self.win.icons.for_entry(entry, self.win.store.colors))
 
     def _start_transfer(self, mode, sources, dest, clip, policy):
         pairs, replaced, taken = [], [], set()

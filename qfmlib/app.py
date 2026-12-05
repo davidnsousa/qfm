@@ -1888,9 +1888,10 @@ class Window(Gtk.ApplicationWindow):
 
     def _alt_hints(self):
         """Alt+number on the apps that open the selection; Alt+↑ on the parent folder's crumb."""
+        asked = self.prompt.key_hints()    # the questions bar's buttons: their keys
         if isinstance(self.get_focus(), Gtk.Entry):
-            return []           # Alt+number and Alt+↑ don't apply while typing
-        hints = [(button, str(number)) for button, number in self.apps.numbered]
+            return asked        # Alt+number and Alt+↑ don't apply while typing
+        hints = asked + [(button, str(number)) for button, number in self.apps.numbered]
         crumbs = [c for c in self.crumbs.get_children() if isinstance(c, Gtk.Button)]
         if len(crumbs) > 1 and self._in_columns():
             hints.append((crumbs[-2], "↑"))

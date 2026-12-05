@@ -24,6 +24,12 @@ CSS = b"""
 .qfm-column scrolledwindow { border: 1px solid transparent; }
 .qfm-column.active scrolledwindow { border-color: @theme_selected_bg_color; }
 .qfm-column treeview.view { outline-color: transparent; }
+/* renaming in a row (F2): an outlined box, its selection in the accent color */
+.qfm-column treeview entry { background-color: @theme_base_color; color: @theme_fg_color;
+                             border: 1px solid @theme_selected_bg_color; border-radius: 3px;
+                             padding: 0 4px; min-height: 0; }
+.qfm-column treeview entry selection { background-color: @theme_selected_bg_color;
+                                       color: @theme_selected_fg_color; }
 .qfm-arrow { color: alpha(@theme_fg_color, 0.45); }
 .qfm-message { color: alpha(@theme_fg_color, 0.5); }
 .qfm-sidebar row { padding: 4px 10px; }
@@ -43,6 +49,10 @@ CSS = b"""
 .qfm-prompt { padding: 6px 8px; border-top: 1px solid @borders;
                background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.28); }
 .qfm-prompt-label { font-weight: bold; }
+/* deleting for good: a clear red, not the theme's faded one */
+.qfm-prompt button.destructive-action { background-image: none; background-color: #c01c28; color: #ffffff;
+                                        border-color: #a51d2d; }
+.qfm-prompt button.destructive-action:hover { background-color: #e01b24; }
 .qfm-key { font-family: "JetBrainsMonoNL Nerd Font", monospace; font-size: 9pt; font-weight: bold; }
 /* the preview's tabs: flat labels, the current one underlined (no button frames) */
 .qfm-tabs button { border: none; border-radius: 0; background: none; box-shadow: none; min-height: 0;

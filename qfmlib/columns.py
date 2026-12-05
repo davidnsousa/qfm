@@ -231,6 +231,11 @@ class Column(Gtk.Overlay):
         name.add_attribute(text, "text", C_NAME)
         tree.append_column(name)
         self.name_column, self.name_cell = name, text
+        # F2: the name is edited right in its row (start_rename)
+        self._renaming = None
+        text.connect("editing-started", self._on_edit_started)
+        text.connect("edited", self._on_edited)
+        text.connect("editing-canceled", lambda *_: self._end_rename())
         tree.set_has_tooltip(True)       # a name cut short (…) shows in full on hover
         tree.connect("query-tooltip", self._on_tooltip)
         self.details = {}
@@ -729,6 +734,52 @@ class Column(Gtk.Overlay):
             tree.get_selection().set_select_function(lambda *_: True)
             tree.set_cursor(path, None, False)
         return False
+
+    def start_rename(self, entry, rename, check, text=None):
+        """Edit entry's name in its row: rename(new name) does it (returns an error, or None),
+        check(name) says what's wrong as they type. text: what to start from (else its name)."""
+        index = self._index_of(entry.name)
+        if index is None:
+            return False
+        self._renaming = (entry, rename, check, text)
+        self.name_cell.set_property("editable", True)
+        self.tree.grab_focus()
+        self.tree.set_cursor_on_cell(Gtk.TreePath(index), self.name_column, self.name_cell, True)
+        return True
+
+    def _on_edit_started(self, cell, editable, path):
+        if self._renaming is None or not isinstance(editable, Gtk.Entry):
+            return
+        entry, _, check, text = self._renaming
+        editable.set_text(text if text is not None else entry.name)    # (the row may show a display name)
+        stem = entry.name if entry.is_dir else os.path.splitext(entry.name)[0]
+        end = len(stem) if text is None and stem else -1
+        GLib.idle_add(lambda: editable.select_region(0, end) and False)   # (after GTK selects all)
+
+        def changed(e):
+            problem = check(e.get_text().strip())
+            e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                      "dialog-warning-symbolic" if problem else None)
+            e.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, problem)
+            if problem:
+                self.view.window.flash(problem, error=True)
+        editable.connect("changed", changed)
+        self.view.window.flash("Renaming: Enter renames, Esc cancels")
+
+    def _on_edited(self, cell, path, text):
+        renaming = self._renaming
+        self._end_rename()
+        if renaming is None:
+            return
+        entry, rename, check, _ = renaming
+        error = rename(text.strip())
+        if error:
+            self.view.window.flash(error, error=True)
+            GLib.idle_add(lambda: self.start_rename(entry, rename, check, text) and False)   # try again
+
+    def _end_rename(self):
+        self._renaming = None
+        self.name_cell.set_property("editable", False)
 
     def _on_tooltip(self, tree, x, y, keyboard, tooltip):
         """Hovering a name that doesn't fit (shown with …): the whole name in a popup."""
