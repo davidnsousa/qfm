@@ -202,6 +202,20 @@ def extract_all(path, dest, unique):
     return folder
 
 
+def read_members(path, inners, limit):
+    """{inner: bytes} for the regular files among inners no bigger than limit bytes, read into
+    memory in one pass over the archive (stops once it has them all)."""
+    want, found = {clean(i) for i in inners}, {}
+    with libarchive.file_reader(path) as reader:
+        for e in reader:
+            name = clean(e.pathname)
+            if name in want and e.isreg and (e.size or 0) <= limit:
+                found[name] = b"".join(e.get_blocks())
+                if len(found) == len(want):
+                    break
+    return found
+
+
 def to_temp(path, inners):
     """Extract members into a new private temp folder (to open, preview or drag them); their paths."""
     os.makedirs(TEMP_DIR, mode=0o700, exist_ok=True)

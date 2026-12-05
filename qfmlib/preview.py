@@ -25,7 +25,8 @@ IMAGE_LIMIT = 2048            # images are decoded at most this big
 PDF_WIDTH = 1000              # PDF pages are rendered this wide
 COUNT_LIMIT = 100000          # folder items counted
 ARCHIVED_LIMIT = 64 << 20     # files inside archives bigger than this aren't extracted to preview
-GRID_LIMIT = 24               # thumbnails shown for a folder (Options: Thumbnails of what's in folders)
+ARCHIVED_IMAGE_LIMIT = 40 * 1024 * 1024   # pictures inside archives bigger than this get no thumbnail
+GRID_LIMIT = 24               # thumbnails loaded at a time (more as the grid is scrolled)
 GRID_CELL = 80                # their size, in pixels
 SIZE_SECONDS = 1.5            # time spent adding up a folder's total size before showing "so far"
 # the Preview tab's one line: these properties, worded so they read without their names
@@ -68,6 +69,27 @@ def kind_of(entry):
     if Gio.content_type_is_unknown(ct) and entry.size <= UNKNOWN_TEXT_LIMIT:
         return "maybe-text"
     return None
+
+
+def image_from_bytes(data, pixels):
+    """A picture file's bytes as a Pixbuf no bigger than needed for a pixels-square thumbnail
+    (big photos are scaled down while they load), or None."""
+    if not data:
+        return None
+    loader = GdkPixbuf.PixbufLoader()
+
+    def size_prepared(loader, width, height):
+        scale = min(1.0, pixels * 2 / max(width, height, 1))
+        loader.set_size(max(1, int(width * scale)), max(1, int(height * scale)))
+
+    loader.connect("size-prepared", size_prepared)
+    try:
+        loader.write(data)
+        loader.close()
+    except GLib.Error:
+        return None
+    pixbuf = loader.get_pixbuf()
+    return pixbuf.apply_embedded_orientation() if pixbuf is not None else None
 
 
 def read_text(path):
@@ -356,23 +378,79 @@ class Preview(Gtk.Box):
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)   # all of it scrolls
         scroller.add(box)
         self.grid_scroller = scroller
+        # thumbnails load a batch at a time, the next one when you scroll near the end
+        self._thumbs = None
+        adjustment = scroller.get_vadjustment()
+        adjustment.connect("value-changed", lambda *_: self._more_thumbs())
+        adjustment.connect("changed", lambda *_: self._more_thumbs())
         return scroller
 
     def _clear_grid(self):
+        self._thumbs = None
         for child in self.grid.get_children() + self.contents.get_children():
             child.destroy()
         self.thumbs_heading.hide()
         self.grid_more.set_text("")
         self.grid_scroller.get_vadjustment().set_value(0)
 
+    def _queue_thumbs(self, token, items, load, pixels):
+        """(Main thread) thumbnails for items, made by load(batch) -> [(entry, Pixbuf or None)]
+        in a worker thread, GRID_LIMIT at a time: the first batch now, the next ones as the
+        grid is scrolled near its end."""
+        if token != self.token or not items:
+            return False
+        self._thumbs = {"token": token, "items": items, "next": 0, "loading": False,
+                        "load": load, "pixels": pixels}
+        self._more_thumbs()
+        return False
+
+    def _more_thumbs(self):
+        state = self._thumbs
+        if state is None or state["token"] != self.token or state["loading"]:
+            return False
+        items, start = state["items"], state["next"]
+        left = len(items) - start
+        self.grid_more.set_text(f"+ {left} more - scroll down for them" if left and start else "")
+        if not left:
+            return False
+        if start:       # past the first batch: only once the end of the grid is in view
+            adj = self.grid_scroller.get_vadjustment()
+            near_end = adj.get_value() + adj.get_page_size() >= adj.get_upper() - GRID_CELL * 3
+            if not self.grid_scroller.get_mapped() or not near_end:
+                return False
+        batch = items[start:start + GRID_LIMIT]
+        state["next"], state["loading"] = start + len(batch), True
+        token, pixels = state["token"], state["pixels"]
+
+        def work():
+            try:
+                for entry, picture in state["load"](batch):
+                    if token != self.token:
+                        return
+                    if picture is not None:
+                        GLib.idle_add(self._add_thumb, token, entry, picture, pixels)
+            finally:
+                def done():
+                    state["loading"] = False
+                    self._more_thumbs()     # (once the new rows are laid out)
+                    return False
+                GLib.timeout_add(150, done)
+
+        threading.Thread(target=work, daemon=True).start()
+        return False
+
     def _folder_contents(self, folder, token, pictures):
         """In a thread: how many of each kind of thing are directly in folder, then (with
-        pictures) thumbnails of the first GRID_LIMIT files that have one, in the columns'
-        sort order. An empty folder keeps its icon."""
+        pictures) thumbnails of its files that have one, in the columns' sort order, a batch
+        at a time as you scroll. An empty folder keeps its icon."""
         options = self.window.store.options
         show_hidden, field, descending = options["show_hidden"], options["sort"], options["descending"]
         pixels = GRID_CELL * self.window.icons.scale
         cache = self.window.view.thumb_cache
+
+        def load(batch):
+            for e in batch:
+                yield e, cache.get((e.path, e.modified, pixels)) or thumbs.thumbnail(e, pixels)
 
         def work():
             counts, files, capped = {}, [], False
@@ -398,21 +476,58 @@ class Preview(Gtk.Box):
             if not counts:
                 return
             GLib.idle_add(self._show_contents, token, counts, capped)
-            shown = tried = 0
-            for e in sort_entries(files, field, descending):
-                if token != self.token or shown >= GRID_LIMIT:
-                    break
-                tried += 1
-                picture = cache.get((e.path, e.modified, pixels)) or thumbs.thumbnail(e, pixels)
-                if picture is not None:
-                    shown += 1
-                    GLib.idle_add(self._add_thumb, token, e, picture, pixels)
-            if shown and tried < len(files):
-                GLib.idle_add(lambda: token == self.token and self.grid_more.set_text(
-                    f"+ {len(files) - tried} more") and False)
+            GLib.idle_add(self._queue_thumbs, token, sort_entries(files, field, descending), load, pixels)
 
         if folder.archive is None:
             threading.Thread(target=work, daemon=True).start()
+
+    def _archive_contents(self, path, inner, token, pictures, counts=True):
+        """Like _folder_contents, for an archive (or a folder inside one): what's directly in it,
+        then thumbnails of the pictures anywhere in it, read straight from it, a batch at a time."""
+        options = self.window.store.options
+        show_hidden = options["show_hidden"]
+        pixels = GRID_CELL * self.window.icons.scale
+        folder = os.path.join(path, inner) if inner else path
+
+        def load(batch):
+            try:
+                data = archive.read_members(path, [e.inner for e in batch], ARCHIVED_IMAGE_LIMIT)
+            except (archive.Error, OSError):
+                return
+            for e in batch:
+                picture = image_from_bytes(data.get(e.inner), pixels)
+                yield e, thumbs.fit(picture, pixels) if picture is not None else None
+
+        def work():
+            try:
+                found = archive.listing(path)
+            except (archive.Error, OSError):
+                return
+            if counts:
+                tally = {}
+                for m in found.folders.get(inner, {}).values():
+                    if show_hidden or not m.name.startswith("."):
+                        group = group_of(Entry.from_member(folder, path, m))
+                        tally[group] = tally.get(group, 0) + 1
+                if tally:
+                    GLib.idle_add(self._show_contents, token, tally, False)
+            if not pictures:
+                return
+            images = [Entry.from_member(os.path.join(path, where) if where else path, path, m)
+                      for where, members in found.folders.items()
+                      if not inner or where == inner or where.startswith(inner + "/")
+                      for m in members.values()
+                      if not m.is_dir and 0 < m.size <= ARCHIVED_IMAGE_LIMIT
+                      and (show_hidden or not m.name.startswith("."))
+                      and Gio.content_type_guess(m.name, None)[0] in IMAGE_TYPES]
+            if not images:
+                return
+            images.sort(key=lambda e: GLib.utf8_collate_key_for_filename(e.inner, -1))
+            if not counts:
+                GLib.idle_add(lambda: token == self.token and self.stack.set_visible_child_name("grid") and False)
+            GLib.idle_add(self._queue_thumbs, token, images, load, pixels)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _show_contents(self, token, counts, capped):
         """One line per kind: a small icon, then "12 folders"."""
@@ -636,8 +751,15 @@ class Preview(Gtk.Box):
         self._show_icon(entry)
         kind = kind_of(entry)
         show_hidden = self.window.store.options["show_hidden"]
-        if kind == "folder":
-            self._folder_contents(entry, token, self.window.store.options["folder_thumbnails"])
+        pictures = self.window.store.options["folder_thumbnails"]
+        if kind == "folder" and entry.archive is not None:
+            self._archive_contents(entry.archive, entry.inner, token, pictures)
+        elif kind == "folder":
+            self._folder_contents(entry, token, pictures)
+        elif kind == "archive":
+            self._archive_contents(entry.path, "", token, pictures)
+        elif entry.archive is None and archive.is_container(entry.name) and pictures:
+            self._archive_contents(entry.path, "", token, pictures, counts=False)   # .cbz, .epub, .docx…
 
         def work():
             result, extra, sniffed, extracted = None, [], None, None
