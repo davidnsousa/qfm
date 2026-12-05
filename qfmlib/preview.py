@@ -97,10 +97,10 @@ def load_image(path, content_type):
     return pixbuf.apply_embedded_orientation() or pixbuf, size
 
 
-def render_pdf(path):
-    """(first page as a cairo surface, page count)."""
+def render_pdf(path, index=0):
+    """(page index (from 0) as a cairo surface, page count)."""
     document = Poppler.Document.new_from_file(Gio.File.new_for_path(path).get_uri(), None)
-    page = document.get_page(0)
+    page = document.get_page(min(max(index, 0), document.get_n_pages() - 1))
     width, height = page.get_size()
     scale = PDF_WIDTH / width
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(width * scale), int(height * scale))
@@ -260,6 +260,7 @@ class Preview(Gtk.Box):
         self.token = 0
         self.picture = None          # Pixbuf or cairo.ImageSurface drawn on the canvas
         self.picture_top = False     # PDFs sit at the top, images in the middle
+        self.pdf = None              # [path, page count, page shown] while a PDF is previewed
         self._animation_timer = 0
 
         self.title = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True)
@@ -300,18 +301,33 @@ class Preview(Gtk.Box):
             self.tab_buttons[name] = button
         self.summary = Gtk.Label(xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER)
         self.summary.get_style_context().add_class("qfm-preview-key")
+        # a PDF's pages: ‹ 2 / 14 › (Ctrl+PgUp / Ctrl+PgDn)
+        self.pager = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        self.page_back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.MENU)
+        self.page_next = Gtk.Button.new_from_icon_name("go-next-symbolic", Gtk.IconSize.MENU)
+        self.page_label = Gtk.Label()
+        for button, step, tip in ((self.page_back, -1, "Previous page (Ctrl+PgUp)"),
+                                  (self.page_next, 1, "Next page (Ctrl+PgDn)")):
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.set_can_focus(False)
+            button.set_tooltip_text(tip)
+            button.connect("clicked", lambda _, s=step: self.turn_page(s))
+        self.pager.pack_start(self.page_back, False, False, 0)
+        self.pager.pack_start(self.page_label, False, False, 0)
+        self.pager.pack_start(self.page_next, False, False, 0)
         self.perms = self._permissions_grid()
         self.pack_start(self.tabs, False, False, 0)
         self.pack_start(self.title, False, False, 0)
         self.pack_start(self.preview_heading, False, False, 0)
         self.pack_start(self.stack, False, True, 0)
+        self.pack_start(self.pager, False, False, 0)
         self.pack_start(self.summary, False, False, 0)
         self.pack_start(self.props_heading, False, False, 0)
         self.pack_start(self.info, False, False, 0)
         self.pack_start(self.perms, False, False, 0)
         self.pack_start(self.filler, True, True, 0)
-        for widget in (self.tabs, self.preview_heading, self.stack, self.summary, self.props_heading,
-                       self.info, self.perms):
+        for widget in (self.tabs, self.preview_heading, self.stack, self.pager, self.summary,
+                       self.props_heading, self.info, self.perms):
             widget.show_all()                # (show_all skips what's marked no-show-all: first)
             widget.set_no_show_all(True)     # layout_tabs() decides
         self.tab_buttons[window.store.options["preview_tab"]].set_active(True)
@@ -562,6 +578,7 @@ class Preview(Gtk.Box):
         self.preview_heading.set_visible(not tabbed)
         self.props_heading.set_visible(not tabbed)
         self.stack.set_visible(show_preview)
+        self.pager.set_visible(show_preview and self.pages > 1 and self.stack.get_visible_child_name() == "picture")
         self.summary.set_visible(tabbed and tab == "preview" and bool(self.summary.get_text()))
         self.info.set_visible(show_props)
         self.perms.set_visible(show_props and self._perm_path is not None)
@@ -602,6 +619,8 @@ class Preview(Gtk.Box):
         token = self.token
         self._stop_animation()
         self.picture = None
+        self.pdf = None
+        self.pager.hide()
         self.buffer.set_text("")
         self._clear_grid()
         if entry is None:
@@ -682,6 +701,8 @@ class Preview(Gtk.Box):
         self.token += 1
         self._stop_animation()
         self.picture = None
+        self.pdf = None
+        self.pager.hide()
         self.buffer.set_text("")
         self._clear_grid()
         files = [e for e in entries if not e.is_dir]
@@ -715,6 +736,10 @@ class Preview(Gtk.Box):
             else:
                 self._show_picture(result, top=False)
         elif kind in ("pdf", "vector"):
+            if kind == "pdf" and entry.archive is None:     # (inside an archive: the copy is gone)
+                pages = int(dict(rows).get("Pages", "1"))
+                self.pdf = [entry.path, pages, 0]
+                self._update_pager()
             self._show_picture(result, top=True)
         elif kind == "model":
             self._show_picture(result, top=False)
@@ -853,6 +878,40 @@ class Preview(Gtk.Box):
         self.stack.set_visible_child_name("icon")
 
     # -- pictures ------------------------------------------------------------
+
+    @property
+    def pages(self):
+        """The previewed PDF's page count (0: no PDF)."""
+        return self.pdf[1] if self.pdf else 0
+
+    def _update_pager(self):
+        path, pages, index = self.pdf
+        self.page_label.set_text(f"{index + 1} / {pages}")
+        self.page_back.set_sensitive(index > 0)
+        self.page_next.set_sensitive(index < pages - 1)
+        self.layout_tabs()
+
+    def turn_page(self, step):
+        """Show the PDF's previous (-1) or next (+1) page."""
+        if not self.pdf:
+            return
+        pdf = self.pdf
+        index = min(max(pdf[2] + step, 0), pdf[1] - 1)
+        if index == pdf[2]:
+            return
+        pdf[2] = index
+        self._update_pager()
+        token = self.token
+
+        def work():
+            try:
+                surface, _ = render_pdf(pdf[0], index)
+            except (GLib.Error, cairo.Error, MemoryError):
+                return
+            GLib.idle_add(lambda: (token == self.token and self.pdf is pdf and pdf[2] == index
+                                   and self._show_picture(surface, top=True)) and False)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _show_picture(self, picture, top):
         self.picture = picture

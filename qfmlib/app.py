@@ -1638,6 +1638,8 @@ class Window(Gtk.ApplicationWindow):
                 self.select_matching()
             elif lower == Gdk.KEY_n and self._in_columns():
                 self.fileops.new_file()
+            elif key in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and self.preview.pages > 1:
+                self.preview.turn_page(1 if key == Gdk.KEY_Page_Down else -1)
             elif lower == Gdk.KEY_p and self.preview.media_active:
                 self.preview.player.toggle()
             elif lower == Gdk.KEY_m and self.preview.media_active:
@@ -1740,6 +1742,8 @@ class Window(Gtk.ApplicationWindow):
             hints += [(b, "I") for b in self.preview.tab_buttons.values() if not b.get_active()]
         if self.preview.media_active:
             hints += [(self.preview.play_button, "P"), (self.preview.mute_button, "M")]
+        if self.preview.pages > 1:
+            hints += [(self.preview.page_back, "PgUp"), (self.preview.page_next, "PgDn")]
         return hints
 
     def _alt_hints(self):

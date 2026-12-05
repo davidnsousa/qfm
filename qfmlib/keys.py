@@ -74,6 +74,9 @@ SHORTCUTS = [
         ("hold Ctrl / Alt", "each button that has a Ctrl / Alt shortcut shows its key"),
         ("F1", "this list"),
     ]),
+    ("PDFs (in the preview)", [
+        ("Ctrl+PgUp / Ctrl+PgDn (‹ › under the page)", "previous / next page"),
+    ]),
     ("Video and audio (in the preview)", [
         ("Ctrl+P", "play / pause"),
         ("Ctrl+← / Ctrl+→", "back / forward 5 seconds"),

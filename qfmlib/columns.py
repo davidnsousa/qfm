@@ -230,6 +230,9 @@ class Column(Gtk.Overlay):
         name.pack_start(text, True)
         name.add_attribute(text, "text", C_NAME)
         tree.append_column(name)
+        self.name_column, self.name_cell = name, text
+        tree.set_has_tooltip(True)       # a name cut short (…) shows in full on hover
+        tree.connect("query-tooltip", self._on_tooltip)
         self.details = {}
         for key in DETAILS:
             cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, xalign=1 if key == "size" else 0)
@@ -726,6 +729,26 @@ class Column(Gtk.Overlay):
             tree.get_selection().set_select_function(lambda *_: True)
             tree.set_cursor(path, None, False)
         return False
+
+    def _on_tooltip(self, tree, x, y, keyboard, tooltip):
+        """Hovering a name that doesn't fit (shown with …): the whole name in a popup."""
+        found, x, y, model, path, it = tree.get_tooltip_context(x, y, keyboard)
+        if not found:
+            return False
+        name = model.get_value(it, C_NAME)
+        column = self.name_column
+        column.cell_set_cell_data(model, it, False, False)
+        position = column.cell_get_position(self.name_cell)     # (start, width), or None
+        if not position:
+            return False
+        width = position[-1]
+        layout = tree.create_pango_layout(name)
+        needed = layout.get_pixel_size()[0] + 2 * self.name_cell.get_property("xpad")
+        if needed <= width:
+            return False
+        tooltip.set_text(name)
+        tree.set_tooltip_cell(tooltip, path, column, None)
+        return True
 
     def _on_drag_begin(self, tree, context):
         self.view.dragging = [e.path for e in self.marked]
