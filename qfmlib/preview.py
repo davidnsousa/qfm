@@ -41,6 +41,8 @@ TEXT_TYPES = {"application/json", "application/xml", "application/javascript", "
               "application/sql", "application/x-perl", "application/x-ruby", "application/x-php"}
 IMAGE_TYPES = {m for f in GdkPixbuf.Pixbuf.get_formats() for m in f.get_mime_types()}
 HTML_TYPES = {"text/html", "application/xhtml+xml"}
+# zip-based files whose preview shows the pictures inside (not office documents: they keep their icon)
+PICTURE_BOOKS = (".cbz", ".cbr", ".cb7", ".cbt", ".epub")
 
 
 def webkit():
@@ -801,8 +803,8 @@ class Preview(Gtk.Box):
             self._folder_contents(entry, token, pictures)
         elif kind == "archive":
             self._archive_contents(entry.path, "", token, pictures)
-        elif entry.archive is None and archive.is_container(entry.name) and pictures:
-            self._archive_contents(entry.path, "", token, pictures, counts=False)   # .cbz, .epub, .docx…
+        elif entry.archive is None and entry.name.lower().endswith(PICTURE_BOOKS) and pictures:
+            self._archive_contents(entry.path, "", token, pictures, counts=False)   # comics' pages, books' pictures
 
         def work():
             result, extra, sniffed, extracted = None, [], None, None
