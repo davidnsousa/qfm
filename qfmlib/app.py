@@ -337,6 +337,13 @@ class Window(Gtk.ApplicationWindow):
         self.update_notice = Gtk.Label(label="update available: git pull and run install.sh", no_show_all=True)
         self.update_notice.get_style_context().add_class("qfm-update-notice")
         status.pack_start(self.update_notice, False, False, 0)
+        # hidden files shown or not (the same switch as Options' "Hidden files", Ctrl+H)
+        self.hidden_button = icon_button("view-conceal-symbolic", "Show hidden files (Ctrl+H)", toggle=True)
+        self.hidden_button.get_style_context().add_class("qfm-app")
+        self._sync_hidden_button()
+        self.hidden_button.connect("toggled", lambda b: self.hidden_check.set_active(b.get_active()))
+        self.hidden_check.connect("toggled", lambda *_: self._sync_hidden_button())
+        status.pack_start(self.hidden_button, False, False, 0)
         terminal = icon_button("utilities-terminal-symbolic", "Open a terminal here (Ctrl+T or F4)")
         self.terminal_button = terminal
         terminal.get_style_context().add_class("qfm-app")
@@ -1733,12 +1740,19 @@ class Window(Gtk.ApplicationWindow):
             return False
         return True
 
+    def _sync_hidden_button(self):
+        shown = self.hidden_check.get_active()
+        self.hidden_button.set_active(shown)
+        self.hidden_button.get_child().set_from_icon_name(
+            "view-reveal-symbolic" if shown else "view-conceal-symbolic", Gtk.IconSize.BUTTON)
+        self.hidden_button.set_tooltip_text("Hide hidden files (Ctrl+H)" if shown else "Show hidden files (Ctrl+H)")
+
     def _ctrl_hints(self):
         """The buttons on screen that have a Ctrl shortcut, and its key (shown while Ctrl is held)."""
         hints = [(row.icon, str((i + 1) % 10)) for i, row in enumerate(self.numbered_rows())]
         hints += [(self.sidebar_button, "B"), (self.path_button, "L"), (self.search_button, "F"),
                  (self.actions_button, "K"), (self.options_button, ","),
-                 (self.actions_close, "K"), (self.terminal_button, "T")]
+                 (self.actions_close, "K"), (self.terminal_button, "T"), (self.hidden_button, "H")]
         if self.preview.tabbed:
             hints += [(b, "I") for b in self.preview.tab_buttons.values() if not b.get_active()]
         if self.preview.media_active:
