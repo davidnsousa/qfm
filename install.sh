@@ -164,6 +164,7 @@ check_system_deps() {
     fi
     pacman -Q librsvg >/dev/null 2>&1 || warn "librsvg is not installed - SVG images won't preview (sudo pacman -S librsvg)"
     pacman -Q ghostscript >/dev/null 2>&1 || warn "ghostscript is not installed - PostScript and EPS files won't preview (sudo pacman -S ghostscript)"
+    pacman -Q webkit2gtk-4.1 >/dev/null 2>&1 || warn "webkit2gtk-4.1 is not installed - HTML files preview only as source, not as the page (sudo pacman -S webkit2gtk-4.1)"
     info "System dependencies OK"
 }
 

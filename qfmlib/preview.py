@@ -40,6 +40,24 @@ TEXT_TYPES = {"application/json", "application/xml", "application/javascript", "
               "application/toml", "application/x-yaml", "application/yaml", "application/x-desktop",
               "application/sql", "application/x-perl", "application/x-ruby", "application/x-php"}
 IMAGE_TYPES = {m for f in GdkPixbuf.Pixbuf.get_formats() for m in f.get_mime_types()}
+HTML_TYPES = {"text/html", "application/xhtml+xml"}
+
+
+def webkit():
+    """The WebKit2 module (WebKitGTK 4.1, for GTK 3), loaded the first time a page is shown,
+    or None if it isn't installed (HTML then only shows its source)."""
+    global _webkit
+    if _webkit is False:
+        try:
+            gi.require_version("WebKit2", "4.1")
+            from gi.repository import WebKit2
+            _webkit = WebKit2
+        except (ValueError, ImportError):
+            _webkit = None
+    return _webkit
+
+
+_webkit = False
 ANIMATED_TYPES = {"image/gif", "image/webp"}
 GHOSTSCRIPT = shutil.which("gs")   # renders PostScript and EPS (and PostScript-era Illustrator files)
 VECTOR_DPI = 110                   # PostScript pages are rendered at this resolution
@@ -284,6 +302,8 @@ class Preview(Gtk.Box):
         self.picture_top = False     # PDFs sit at the top, images in the middle
         self.pdf = None              # [path, page count, page shown] while a PDF is previewed
         self.focused = False         # enlarged to the whole window (F11): just the preview, no properties
+        self.html = None             # the HTML file previewed (its source, or its page: Ctrl+U)
+        self.web = None              # the WebKit view, made the first time a page is shown
         self._animation_timer = 0
 
         self.title = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True)
@@ -338,18 +358,30 @@ class Preview(Gtk.Box):
         self.pager.pack_start(self.page_back, False, False, 0)
         self.pager.pack_start(self.page_label, False, False, 0)
         self.pager.pack_start(self.page_next, False, False, 0)
+        # an HTML file: its source or the page (Ctrl+U)
+        self.html_bar = Gtk.Box(halign=Gtk.Align.CENTER)
+        self.html_bar.get_style_context().add_class("linked")
+        self.html_buttons, group = {}, None
+        for page, label in ((False, "Source"), (True, "Page")):
+            button = Gtk.RadioButton(label=label, group=group, draw_indicator=False, can_focus=False,
+                                     tooltip_text="Show the page or its source (Ctrl+U)")
+            group = group or button
+            button.connect("toggled", lambda b, p=page: b.get_active() and self.show_html_page(p))
+            self.html_bar.pack_start(button, False, False, 0)
+            self.html_buttons[page] = button
         self.perms = self._permissions_grid()
         self.pack_start(self.tabs, False, False, 0)
         self.pack_start(self.title, False, False, 0)
         self.pack_start(self.preview_heading, False, False, 0)
         self.pack_start(self.stack, False, True, 0)
         self.pack_start(self.pager, False, False, 0)
+        self.pack_start(self.html_bar, False, False, 0)
         self.pack_start(self.summary, False, False, 0)
         self.pack_start(self.props_heading, False, False, 0)
         self.pack_start(self.info, False, False, 0)
         self.pack_start(self.perms, False, False, 0)
         self.pack_start(self.filler, True, True, 0)
-        for widget in (self.tabs, self.preview_heading, self.stack, self.pager, self.summary,
+        for widget in (self.tabs, self.preview_heading, self.stack, self.pager, self.html_bar, self.summary,
                        self.props_heading, self.info, self.perms):
             widget.show_all()                # (show_all skips what's marked no-show-all: first)
             widget.set_no_show_all(True)     # layout_tabs() decides
@@ -695,6 +727,8 @@ class Preview(Gtk.Box):
         self.props_heading.set_visible(not tabbed and not self.focused)
         self.stack.set_visible(show_preview)
         self.pager.set_visible(show_preview and self.pages > 1 and self.stack.get_visible_child_name() == "picture")
+        self.html_bar.set_visible(show_preview and self.html is not None
+                                  and self.stack.get_visible_child_name() in ("text", "web"))
         self.summary.set_visible((tabbed and tab == "preview" or self.focused) and bool(self.summary.get_text()))
         self.info.set_visible(show_props)
         self.perms.set_visible(show_props and self._perm_path is not None)
@@ -744,6 +778,7 @@ class Preview(Gtk.Box):
         self.picture = None
         self.pdf = None
         self.pager.hide()
+        self._leave_html()
         self.buffer.set_text("")
         self._clear_grid()
         if entry is None:
@@ -833,6 +868,7 @@ class Preview(Gtk.Box):
         self.picture = None
         self.pdf = None
         self.pager.hide()
+        self._leave_html()
         self.buffer.set_text("")
         self._clear_grid()
         files = [e for e in entries if not e.is_dir]
@@ -883,7 +919,70 @@ class Preview(Gtk.Box):
             self.buffer.place_cursor(self.buffer.get_start_iter())
             self.text_scroller.get_vadjustment().set_value(0)
             self.stack.set_visible_child_name("text")
+            if entry.content_type in HTML_TYPES and entry.archive is None and webkit() is not None:
+                self.html = entry.path
+                page = self.window.store.options["html_page"]
+                if self.html_buttons[page].get_active():
+                    self.show_html_page(page)
+                else:
+                    self.html_buttons[page].set_active(True)     # (shows it)
+                self.layout_tabs()
         return False
+
+    # -- HTML: the source, or the page ----------------------------------------------
+
+    def show_html_page(self, page):
+        """The previewed HTML file as the page (WebKit) or as its source; remembered."""
+        self.window.store.options["html_page"] = page
+        if self.html is None:
+            return
+        if not page:
+            self.stack.set_visible_child_name("text")
+            return
+        if self.web is None:
+            WebKit2 = webkit()
+            self.web = WebKit2.WebView()
+            settings = self.web.get_settings()
+            settings.set_enable_developer_extras(False)
+            settings.set_javascript_can_open_windows_automatically(False)
+            self.web.connect("decide-policy", self._web_policy)
+            self.web.show()
+            self.stack.add_named(self.web, "web")
+        uri = Gio.File.new_for_path(self.html).get_uri()
+        if self.web.get_uri() != uri:
+            self.web.load_uri(uri)
+        self.stack.set_visible_child_name("web")
+
+    def _leave_html(self):
+        self.html = None
+        self.html_bar.hide()
+        if self.web is not None and self.web.get_uri() not in (None, "about:blank"):
+            self.web.load_uri("about:blank")      # (stops its sounds, scripts)
+
+    def toggle_html(self):
+        """Ctrl+U: between the page and its source."""
+        if self.html is not None:
+            self.html_buttons[not self.window.store.options["html_page"]].set_active(True)
+
+    def _web_policy(self, web, decision, kind):
+        """The page stays the file previewed: a link clicked (or a form sent, a new window)
+        opens in the default browser; what the page loads by itself (frames, pictures) goes on."""
+        WebKit2 = webkit()
+        if kind not in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            return False
+        action = decision.get_navigation_action()
+        uri = action.get_request().get_uri()
+        here = Gio.File.new_for_path(self.html).get_uri() if self.html else None
+        user = action.get_navigation_type() in (WebKit2.NavigationType.LINK_CLICKED,
+                                                WebKit2.NavigationType.FORM_SUBMITTED)
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION and (not user or uri.split("#")[0] == here):
+            return False      # loading the page (and its frames), or a link within it
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except GLib.Error as err:
+            self.window.flash(f"Could not open {uri}: {err.message}", error=True)
+        decision.ignore()
+        return True
 
     def _basic_rows(self, entry):
         """Kind and size first (the worker adds dimensions, duration, … after them), then where

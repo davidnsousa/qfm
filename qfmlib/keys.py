@@ -75,6 +75,9 @@ SHORTCUTS = [
         ("hold Ctrl / Alt", "each button that has a Ctrl / Alt shortcut shows its key"),
         ("F1", "this list"),
     ]),
+    ("HTML (in the preview)", [
+        ("Ctrl+U / Source | Page", "the page (links open in your browser) or its source; remembered"),
+    ]),
     ("PDFs (in the preview)", [
         ("Ctrl+PgUp / Ctrl+PgDn (‹ › under the page)", "previous / next page"),
     ]),
@@ -93,6 +96,7 @@ SHORTCUTS = [
     ("Window", [
         ("Esc", "cancel a question / clear the filter / close a side panel / cancel copies / keep one of several selected; "
                 "else quit (as a quick dialog - ⚙ Options)"),
+        ("Ctrl+J / ⧉ button (toolbar)", "switch between a quick dialog and a normal window (also in ⚙ Options)"),
         ("Ctrl+Q / Ctrl+W", "quit"),
     ]),
 ]

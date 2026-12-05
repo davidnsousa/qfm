@@ -239,10 +239,7 @@ class Window(Gtk.ApplicationWindow):
         self._save_timer = 0
         self.fileops = FileOps(self)
         self._apply_window_hint()
-        display = Gdk.Display.get_default()
-        area = (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
-        self.set_default_size(min(options["window_width"], area.width * 9 // 10),
-                              min(options["window_height"], area.height * 9 // 10))
+        self.set_default_size(*self._mode_size(options["window_mode"]))
         self.set_icon_name("system-file-manager")
         self.icons.set_scale(self.get_scale_factor())
         self.connect("notify::scale-factor", lambda *_: self._scale_changed())
@@ -302,6 +299,11 @@ class Window(Gtk.ApplicationWindow):
         self.focus_button.connect("toggled", lambda b: self.focus_preview(b.get_active()))
         toolbar.pack_start(self.focus_button, False, False, 0)
         toolbar.pack_start(actions_button, False, False, 0)
+        # quick dialog (out) or normal window (pressed in) - the same switch as in Options
+        self.mode_button = icon_button("focus-windows-symbolic", "", toggle=True)
+        self.mode_button.connect("toggled", lambda b: self.set_window_mode("normal" if b.get_active() else "dialog"))
+        self._sync_mode_button()
+        toolbar.pack_start(self.mode_button, False, False, 0)
         toolbar.pack_start(options_button, False, False, 0)
 
         # body: sidebar | columns | preview or search results
@@ -1517,6 +1519,7 @@ class Window(Gtk.ApplicationWindow):
         normal = Gtk.RadioButton(label="Normal window", group=dialog, active=self.options["window_mode"] == "normal")
         dialog.connect("toggled", lambda b: b.get_active() and self.set_window_mode("dialog"))
         normal.connect("toggled", lambda b: b.get_active() and self.set_window_mode("normal"))
+        self.mode_radios = {"dialog": dialog, "normal": normal}
         box.pack_start(dialog, False, False, 0)
         note("Floats in the middle of the screen; Esc closes it, and it closes by itself once it opens a file.")
         box.pack_start(normal, False, False, 0)
@@ -1551,6 +1554,39 @@ class Window(Gtk.ApplicationWindow):
         self.options_first = group           # focused when the panel opens
         return page
 
+    def _mode_keys(self, mode):
+        return ("normal_width", "normal_height") if mode == "normal" else ("window_width", "window_height")
+
+    def _mode_size(self, mode):
+        """The size the quick dialog or the normal window had last (the normal window starts
+        from the dialog's), within the screen."""
+        width_key, height_key = self._mode_keys(mode)
+        width = self.options.get(width_key) or self.options["window_width"]
+        height = self.options.get(height_key) or self.options["window_height"]
+        area = self._workarea()
+        return min(int(width), area.width * 9 // 10), min(int(height), area.height * 9 // 10)
+
+    def _workarea(self):
+        """The usable part of the screen qfm is on (else the primary one)."""
+        display = Gdk.Display.get_default()
+        gdk_window = self.get_window()
+        monitor = (display.get_monitor_at_window(gdk_window) if gdk_window is not None else None) \
+            or display.get_primary_monitor() or display.get_monitor(0)
+        return monitor.get_workarea()
+
+    def _remember_size(self):
+        """The window's size, kept for the way it's shown now (quick dialog or normal window)."""
+        width, height = self.get_size()
+        width_key, height_key = self._mode_keys(self.options["window_mode"])
+        self.options.update({width_key: width, height_key: height})
+
+    def _sync_mode_button(self):
+        normal = self.options["window_mode"] == "normal"
+        self.mode_button.set_active(normal)
+        self.mode_button.set_tooltip_text(
+            "Normal window - click for a quick dialog (Ctrl+J)" if normal else
+            "Quick dialog: Esc closes qfm - click for a normal window (Ctrl+J)")
+
     def _apply_window_hint(self):
         if self.options["window_mode"] == "dialog":
             self.set_type_hint(Gdk.WindowTypeHint.DIALOG)   # tiling WMs (pytwm/dwm) float dialogs
@@ -1564,13 +1600,22 @@ class Window(Gtk.ApplicationWindow):
         the window manager places it the new way)."""
         if self.options["window_mode"] == mode:
             return
+        if self.get_mapped():
+            self._remember_size()      # each way keeps its own size
         self.options["window_mode"] = mode
         self.store.save_options()
+        self._sync_mode_button()
+        self.mode_radios[mode].set_active(True)
         if self.get_mapped():
             self.hide()
             self._apply_window_hint()
+            width, height = self._mode_size(mode)
+            self.resize(width, height)
             self.show()
             self.present()
+            if mode == "dialog":      # GTK only centers it the first time: center it again
+                area = self._workarea()
+                self.move(area.x + (area.width - width) // 2, area.y + (area.height - height) // 2)
         else:
             self._apply_window_hint()
         self.flash("Quick dialog: Esc closes qfm" if mode == "dialog" else "Normal window: Esc no longer closes qfm")
@@ -1649,6 +1694,8 @@ class Window(Gtk.ApplicationWindow):
                 self.toggle_options()
             elif lower == Gdk.KEY_k:
                 self.toggle_actions()
+            elif lower == Gdk.KEY_j:
+                self.set_window_mode("dialog" if self.options["window_mode"] == "normal" else "normal")
             elif lower == Gdk.KEY_g:
                 self.focus_button.set_active(not self.focus_button.get_active())
             elif lower in (Gdk.KEY_q, Gdk.KEY_w):
@@ -1683,6 +1730,8 @@ class Window(Gtk.ApplicationWindow):
                 self.fileops.new_file()
             elif key in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and self.preview.pages > 1:
                 self.preview.turn_page(1 if key == Gdk.KEY_Page_Down else -1)
+            elif lower == Gdk.KEY_u and self.preview.html is not None:
+                self.preview.toggle_html()
             elif lower == Gdk.KEY_p and self.preview.media_active:
                 self.preview.player.toggle()
             elif lower == Gdk.KEY_m and self.preview.media_active:
@@ -1788,11 +1837,13 @@ class Window(Gtk.ApplicationWindow):
         hints += [(self.sidebar_button, "B"), (self.path_button, "L"), (self.search_button, "F"),
                  (self.actions_button, "K"), (self.options_button, ","),
                  (self.actions_close, "K"), (self.terminal_button, "T"), (self.hidden_button, "H"),
-                 (self.focus_button, "G")]
+                 (self.focus_button, "G"), (self.mode_button, "J")]
         if self.preview.tabbed:
             hints += [(b, "I") for b in self.preview.tab_buttons.values() if not b.get_active()]
         if self.preview.media_active:
             hints += [(self.preview.play_button, "P"), (self.preview.mute_button, "M")]
+        if self.preview.html is not None:
+            hints += [(b, "U") for b in self.preview.html_buttons.values() if not b.get_active()]
         if self.preview.pages > 1:
             hints += [(self.preview.page_back, "PgUp"), (self.preview.page_next, "PgDn")]
         return hints
@@ -1818,8 +1869,7 @@ class Window(Gtk.ApplicationWindow):
         if self._save_timer:
             GLib.source_remove(self._save_timer)
             self._save_timer = 0
-        width, height = self.get_size()
-        self.options.update(window_width=width, window_height=height)
+        self._remember_size()
         if self.sidebar_scroller.get_visible():
             self.options["sidebar_width"] = self.outer.get_position()
         self.store.save_options()

@@ -29,9 +29,12 @@ DEFAULT_OPTIONS = {
     "folder_thumbnails": True,  # the preview of a folder shows thumbnails of what's in it
     "preview_layout": "tabs",  # tabs: Preview | Properties; single: properties below the preview
     "preview_tab": "preview",  # the tab last chosen
+    "html_page": False,      # HTML files preview as the page (WebKit), not their source (Ctrl+U)
     "sidebar": True,
     "window_width": 1280,
     "window_height": 520,
+    "normal_width": None,    # the normal window's own size (window_width/height: the quick dialog's)
+    "normal_height": None,
     "sidebar_width": 190,
     "preview_min": 300,        # px the preview keeps when the columns need room (drag the line before it)
     "archive_format": ".zip",  # last format picked in Compress…
