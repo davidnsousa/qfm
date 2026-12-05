@@ -9,7 +9,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")  # else gi picks Gdk 4.0, which clashes with Gtk 3
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import actions, archive, commands, fm1, media, style, trash, updates  # noqa: E402
+from . import actions, archive, clipboard, commands, fm1, media, style, trash, updates  # noqa: E402
 from .fileops import FileOps  # noqa: E402
 from .columns import APPLICATIONS, HOME, Entry, MillerView, column_width, describe, git_branch, human_date, human_size, short_path  # noqa: E402
 from .preview import GRID_LIMIT, Preview  # noqa: E402
@@ -284,6 +284,13 @@ class Window(Gtk.ApplicationWindow):
             self.volumes.connect(signal, lambda *_: self.rebuild_sidebar())
         self.sidebar.connect("key-press-event", self._on_sidebar_key)
         self.sidebar.connect("button-press-event", self._on_sidebar_button)
+        # drops onto a place, drive, bookmark or Frequent folder go into it; onto Trash, trash them
+        self.sidebar.drag_dest_set(0, [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                                   Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        self.sidebar.connect("drag-motion", self._on_sidebar_drag_motion)
+        self.sidebar.connect("drag-leave", lambda lb, *_: lb.drag_unhighlight_row())
+        self.sidebar.connect("drag-drop", self._on_sidebar_drag_drop)
+        self.sidebar.connect("drag-data-received", self._on_sidebar_drag_received)
         self.sidebar_scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.sidebar_scroller.get_style_context().add_class("qfm-sidebar-pane")
         self.sidebar_scroller.add(self.sidebar)
@@ -898,6 +905,55 @@ class Window(Gtk.ApplicationWindow):
 
     def remove_bookmark(self, path, refocus=False):
         self.remove_sidebar_row("bookmarks", path, refocus)
+
+    def _sidebar_drop_row(self, y):
+        """The sidebar row a drop at y goes into (a folder that exists), or None."""
+        row = self.sidebar.get_row_at_y(int(y))
+        path = getattr(row, "path", None)
+        if (not path or getattr(row, "volume", None) is not None or path == APPLICATIONS
+                or not os.path.isdir(path) or path in (self.view.dragging or ())):
+            return None
+        return row
+
+    def _on_sidebar_drag_motion(self, listbox, context, x, y, time_):
+        row = self._sidebar_drop_row(y)
+        action = 0
+        if row is not None and row.path == trash.FILES:
+            dragging = self.view.dragging
+            action = Gdk.DragAction.MOVE if context.get_actions() & Gdk.DragAction.MOVE and not (
+                dragging and any(trash.in_trash(p) for p in dragging)) else 0
+        elif row is not None:
+            action = self.view.drop_action(context, row.path)
+        if action:
+            listbox.drag_highlight_row(row)
+        else:
+            listbox.drag_unhighlight_row()
+        Gdk.drag_status(context, action, time_)
+        return True
+
+    def _on_sidebar_drag_drop(self, listbox, context, x, y, time_):
+        target = listbox.drag_dest_find_target(context, None)
+        if target is None or self._sidebar_drop_row(y) is None:
+            return False
+        listbox.drag_get_data(context, target, time_)
+        return True
+
+    def _on_sidebar_drag_received(self, listbox, context, x, y, data, info, time_):
+        if self.view.dragging is not None:
+            self.view.drag_outcome = "here"   # dropped onto qfm itself: keep the window
+        paths = [Gio.File.new_for_uri(u).get_path() for u in (data.get_uris() or [])]
+        paths = [p for p in paths if p]
+        row = self._sidebar_drop_row(y)
+        action = context.get_selected_action()
+        ok = bool(paths) and row is not None and action in (Gdk.DragAction.COPY, Gdk.DragAction.MOVE)
+        Gtk.drag_finish(context, ok, False, time_)   # False: the source never deletes anything
+        listbox.drag_unhighlight_row()
+        if not ok:
+            return
+        if row.path == trash.FILES:
+            self.fileops.trash_paths(paths)
+        else:
+            self.fileops.transfer("cut" if action == Gdk.DragAction.MOVE else "copy", paths, row.path)
 
     def _on_sidebar_button(self, listbox, event):
         """Right-click on a bookmark: Open, Remove Bookmark. On a Frequent folder: Open,
@@ -1685,6 +1741,10 @@ class App(Gtk.Application):
             self.window.go_to(self.window.options["last"] or HOME)   # where you left off
         self._raise()
         return 0
+
+    def do_shutdown(self):
+        clipboard.hand_over()      # what qfm copied stays pasteable after it quits
+        Gtk.Application.do_shutdown(self)
 
     def show_paths(self, method, paths):
         """Another app asked (FileManager1) to show folders or items."""

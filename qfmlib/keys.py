@@ -42,6 +42,7 @@ SHORTCUTS = [
         ("Shift+Delete", "delete permanently (asks y / n)"),
         ("Ctrl+Shift+C", "copy the path(s) as text"),
         ("drag onto a folder", "move (same disk) or copy; hold Ctrl to copy, Shift to move"),
+        ("drag onto the sidebar", "into that place, drive or bookmark; onto Trash trashes it"),
         ("k / r / s", "a name already exists: keep both / replace (old one to the trash) / skip"),
         ("Esc (while copying)", "cancel the copy or move"),
     ]),

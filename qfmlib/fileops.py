@@ -594,6 +594,27 @@ class FileOps:
         else:
             self.win.flash(f"Moved {self._what(targets)} to the trash")
 
+    def trash_paths(self, paths):
+        """Files dropped onto Trash in the sidebar: moved to the trash (undoable)."""
+        paths = [p for p in paths if not trashcan.in_trash(p)]
+        failed, trashed = None, []
+        for path in paths:
+            try:
+                Gio.File.new_for_path(path).trash(None)
+                trashed.append(path)
+            except GLib.Error as err:
+                failed = err.message
+                break
+        if trashed:
+            self._record(f"moving {self._count(trashed)} to the trash",
+                         lambda: [trashcan.untrash(p) for p in trashed])
+        self.win.view.refresh_all()
+        self.win.rebuild_sidebar()      # the trash icon is full now
+        if failed:
+            self.win.flash(f"Could not move to trash: {failed}", error=True)
+        elif trashed:
+            self.win.flash(f"Moved {self._count(trashed)} to the trash")
+
     def delete(self):
         targets, column = self.win.targets(), self._column()
         if not targets or not self._writable(trash_ok=True):

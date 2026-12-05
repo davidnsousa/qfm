@@ -5,7 +5,7 @@ import shutil
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from . import archive, commands
+from . import archive, clipboard, commands
 from .columns import describe
 from . import templates
 from .store import COLORS
@@ -308,9 +308,7 @@ def reveal(win, entries):
 
 
 def copy_path(win, entries):
-    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-    clipboard.set_text("\n".join(e.path for e in entries), -1)
-    clipboard.store()
+    clipboard.copy_text("\n".join(e.path for e in entries))
     win.flash(f"Copied {'the path of ' if len(entries) == 1 else ''}{what(entries)}"
               f"{'' if len(entries) == 1 else ' paths'}")
 
