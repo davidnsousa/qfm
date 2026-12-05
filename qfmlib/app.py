@@ -237,6 +237,8 @@ class Window(Gtk.ApplicationWindow):
         self._hint = None            # what the focused toolbar box does, shown in the status bar
         self._quiet_toggles = False
         self._save_timer = 0
+        self._drag_watch = 0         # a drag out of a quick dialog: watching for it to leave
+        self._hidden_at = None       # where the dialog was before a drag out hid it
         self.fileops = FileOps(self)
         self._apply_window_hint()
         self.set_default_size(*self._mode_size(options["window_mode"]))
@@ -594,6 +596,42 @@ class Window(Gtk.ApplicationWindow):
         """What other actions (open, bookmark, color, reveal, copy path) apply to:
         the selected items, or the shown folder when nothing is selected."""
         return self.targets() or ([self.current] if self.current else [])
+
+    def drag_started(self):
+        """Files are being dragged out of the columns: a quick dialog gets out of the way as
+        soon as the drag leaves it (so what's under it shows); inside it, drops still work."""
+        if self.options["window_mode"] == "dialog" and not self._drag_watch:
+            self._drag_watch = GLib.timeout_add(60, self._watch_drag)
+
+    def _watch_drag(self):
+        gdk_window = self.get_window()
+        if self.view.dragging is None or gdk_window is None:
+            self._drag_watch = 0
+            return False
+        pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
+        _, x, y, _ = gdk_window.get_device_position(pointer)
+        width, height = self.get_size()
+        if 0 <= x < width and 0 <= y < height:
+            return True
+        self._drag_watch = 0
+        self._hidden_at = self.get_position()
+        self.hide()
+        return False
+
+    def drag_ended(self, dropped_elsewhere):
+        """The drag is over: dropped into another app, a hidden dialog stays gone (it closes);
+        cancelled, it comes back where it was."""
+        if self._drag_watch:
+            GLib.source_remove(self._drag_watch)
+            self._drag_watch = 0
+        if self._hidden_at is None:
+            return
+        where, self._hidden_at = self._hidden_at, None
+        if not dropped_elsewhere:
+            self.move(*where)
+            self.show()
+            self.present()
+            self.move(*where)
 
     def close_after_open(self):
         """Something was opened in another app: as a quick dialog, qfm's job is done."""

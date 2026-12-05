@@ -753,6 +753,7 @@ class Column(Gtk.Overlay):
     def _on_drag_begin(self, tree, context):
         self.view.dragging = [e.path for e in self.marked]
         self.view.drag_outcome = None
+        self.view.window.drag_started()
         if self._click_path is not None:
             self._click_path = None
             tree.get_selection().set_select_function(lambda *_: True)
@@ -765,6 +766,7 @@ class Column(Gtk.Overlay):
         """A drag out of qfm ended: dropped into another app closes a quick dialog."""
         outcome, self.view.drag_outcome = self.view.drag_outcome, None
         self.view.dragging = None
+        self.view.window.drag_ended(dropped_elsewhere=outcome is None)
         if outcome is None:       # neither cancelled nor dropped onto qfm itself
             self.view.window.used([e.archive or e.path for e in self.marked])
             self.view.window.close_after_open()
