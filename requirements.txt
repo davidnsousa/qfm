@@ -1,5 +1,5 @@
 # No pip packages: qfm uses GTK 3, GtkSourceView 4, Poppler, pycairo and libarchive-c from
 # pacman (python-gobject python-cairo gtk3 gtksourceview4 poppler-glib python-libarchive-c python-numpy, and GStreamer:
-# gstreamer gst-plugins-base gst-plugins-good gst-libav), which install.sh
+# gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk), which install.sh
 # installs; the venv is created with --system-site-packages so it sees them.
 # Optional: webkit2gtk-4.1 (HTML previews as the page), ghostscript (PostScript), librsvg (SVG).

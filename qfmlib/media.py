@@ -4,7 +4,9 @@ import gi
 
 gi.require_version("Gst", "1.0")
 gi.require_version("GstPbutils", "1.0")
-from gi.repository import GdkPixbuf, Gio, GLib, Gst, GstPbutils  # noqa: E402
+gi.require_version("Gdk", "3.0")  # else gi picks Gdk 4.0, which clashes with Gtk 3
+gi.require_version("Gtk", "3.0")
+from gi.repository import GdkPixbuf, Gio, GLib, Gst, GstPbutils, Gtk  # noqa: E402
 
 Gst.init(None)
 SEEK_STEP = 5   # seconds, Ctrl+Left / Ctrl+Right
@@ -77,7 +79,13 @@ class Player:
         self.on_change = on_change            # called when playing/paused/position/end changes
         self.playbin = Gst.ElementFactory.make("playbin", None)
         self.sink = Gst.ElementFactory.make("gtksink", None)
-        self.widget = self.sink.props.widget  # the Gtk widget the video is drawn in
+        if self.sink:
+            self.widget = self.sink.props.widget  # the Gtk widget the video is drawn in
+        else:   # gst-plugin-gtk is missing: audio still plays, video says what to install
+            self.sink = Gst.ElementFactory.make("fakesink", None)
+            self.sink.set_property("sync", True)   # keeps pace with the audio
+            self.widget = Gtk.Label(label="Video needs the gst-plugin-gtk package", wrap=True)
+            self.widget.get_style_context().add_class("dim-label")
         self.playbin.set_property("video-sink", self.sink)
         self.loaded = False
         self.playing = False

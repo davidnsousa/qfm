@@ -36,7 +36,7 @@ MENU_ENTRY=yes   # yes: install an app-menu entry, no: command only
 RUNNING_ON_UPDATE=leave
 # pacman packages the app needs besides Python itself
 SYSTEM_PKGS=(python python-gobject python-cairo gtk3 gtksourceview4 poppler-glib python-libarchive-c python-numpy
-             gstreamer gst-plugins-base gst-plugins-good gst-libav)
+             gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk)
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 
