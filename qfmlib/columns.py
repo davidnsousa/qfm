@@ -1156,7 +1156,11 @@ class MillerView(Gtk.ScrolledWindow):
             action = move
         elif sources:
             try:
+                self.window.fileops.vault_dest(dest)   # (refuses a vault's encrypted insides)
+                # (a vault counts as the disk it's on, locked or unlocked)
                 action = move if os.stat(sources[0]).st_dev == os.stat(dest).st_dev else copy
+            except ValueError:
+                return 0
             except OSError:
                 action = copy
         else:

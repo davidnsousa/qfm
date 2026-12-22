@@ -487,8 +487,25 @@ class FileOps:
         mode, sources = clip
         self.transfer(mode, sources, column.path, clip)
 
+    def vault_dest(self, dest):
+        """Where things sent to dest really go: an unlocked vault's decrypted contents for a vault
+        folder (never its encrypted files); (dest, the locked vault to unlock first or None)."""
+        probe = dest
+        while probe and probe != os.sep:
+            if vaults.is_vault(probe):
+                if probe != dest:
+                    raise ValueError("That's inside a vault's encrypted files - put things in the vault instead")
+                mount = self.win.vaults.mount_of(probe)
+                return (mount, None) if mount else (dest, probe)
+            probe = os.path.dirname(probe)
+        return dest, None
+
     def can_transfer(self, mode, sources, dest):
         """None if sources can be copied ("copy") or moved ("cut") into dest, else why not."""
+        try:
+            dest, _ = self.vault_dest(dest)
+        except ValueError as err:
+            return str(err)
         for source in sources:
             if os.path.isdir(source) and (dest == source or dest.startswith(source + os.sep)):
                 return f"Can't put {os.path.basename(source)} inside itself"
@@ -502,6 +519,9 @@ class FileOps:
         problem = self.can_transfer(mode, sources, dest)
         if problem:
             return self.win.flash(problem, error=True)
+        dest, locked = self.vault_dest(dest)
+        if locked:       # a locked vault: unlocked first, then they go inside it (never next to its files)
+            return self.win.unlock_vault(locked, then=lambda mount: self.transfer(mode, sources, mount, clip))
         sources = [s for s in sources if not (mode == "cut" and os.path.dirname(s) == dest)]
         if not sources:
             return self.win.flash("Already in this folder")

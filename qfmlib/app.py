@@ -980,30 +980,34 @@ class Window(Gtk.ApplicationWindow):
 
     # -- encrypted vaults -----------------------------------------------------
 
-    def unlock_vault(self, vault, password=None, then_move=None, wrong=False):
+    def unlock_vault(self, vault, password=None, then_move=None, wrong=False, then=None):
         """Open the vault folder: shown at once if it's unlocked, else its password is asked and it's
-        unlocked first. then_move: paths to move into it once it's open."""
+        unlocked first. then_move: paths to move into it once it's open. then(mount): called
+        instead of showing it (a drop or paste onto the vault)."""
         name = os.path.basename(vault)
         mount = self.vaults.mount_of(vault)
         if mount:
-            return self._show_vault(mount, then_move)
+            return then(mount) if then else self._show_vault(mount, then_move)
         if vaults.cli() is None:
             return self.flash(vaults.HELP_INSTALL, error=True)
         if password is None:
             return self.prompt.ask_password(
-                f"Password for the vault {name}:", lambda text: self.unlock_vault(vault, text, then_move),
+                f"Password for the vault {name}:", lambda text: self.unlock_vault(vault, text, then_move, then=then),
                 "Unlock", detail="Wrong password - try again" if wrong else "It's encrypted (a Cryptomator vault)",
                 icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU))
 
         def done(mount, error):
             if error == "Wrong password":
-                self.unlock_vault(vault, None, then_move, wrong=True)
+                self.unlock_vault(vault, None, then_move, wrong=True, then=then)
             elif error:
                 self.flash(f"Could not unlock {name}: {error}", error=True)
             else:
                 self.rebuild_sidebar()
                 self.flash(f"Unlocked {name} - it locks again when qfm closes, or with its lock in the sidebar")
-                self._show_vault(mount, then_move)
+                if then:
+                    then(mount)
+                else:
+                    self._show_vault(mount, then_move)
             return False
 
         self.flash(f"Unlocking {name}…")
