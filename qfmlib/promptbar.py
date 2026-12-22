@@ -109,6 +109,7 @@ class PromptBar(Gtk.Revealer):
         if extra is not None:
             middle.pack_start(extra, False, False, 0)
         self._value = lambda: (entry.get_text().strip(),)
+        self._recheck = None
         if check is not None:
             def changed(*_):
                 problem = check(entry.get_text().strip())
@@ -116,6 +117,7 @@ class PromptBar(Gtk.Revealer):
                 self.ok_button.set_sensitive(not problem)
             entry.connect("changed", changed)
             changed()
+            self._recheck = changed
         self._show(entry)
         entry.select_region(*(select or (0, -1)))
 
@@ -150,6 +152,11 @@ class PromptBar(Gtk.Revealer):
             entry.connect("changed", changed)
         changed()
         self._show(entries[0])
+
+    def revalidate(self):
+        """Run the open question's check again (something it depends on changed)."""
+        if self.kind == "text" and getattr(self, "_recheck", None):
+            self._recheck()
 
     def ask_fields(self, label, fields, on_ok, ok_label="OK", on_change=None):
         """Several lines of text side by side: fields = [(placeholder, initial)]. on_change(*texts)

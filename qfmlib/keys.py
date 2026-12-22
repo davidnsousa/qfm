@@ -50,6 +50,7 @@ SHORTCUTS = [
         ("Trash", "browse it; menu: Restore, Delete Permanently, Empty Trash"),
         ("Delete (in the trash)", "delete for good (asks y / n)"),
         ("a drive", "click to open (mounts it if needed); its ⏏ button ejects it"),
+        ("right-click a drive", "rename, check and repair, format, properties, a vault on it…"),
     ]),
     ("Archives", [
         ("→ on a .docx, .epub, .jar… (faint ›)", "look inside it like an archive (Enter opens it as usual)"),

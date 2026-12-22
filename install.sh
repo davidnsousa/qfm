@@ -39,7 +39,8 @@ MENU_ENTRY=yes   # yes: install an app-menu entry, no: command only
 RUNNING_ON_UPDATE=leave
 # pacman packages the app needs besides Python itself
 SYSTEM_PKGS=(python python-gobject python-cairo gtk3 gtksourceview4 poppler-glib python-libarchive-c python-numpy
-             gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk fuse3)
+             gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk fuse3
+             exfatprogs dosfstools)
 # Encrypted vaults: the official Cryptomator CLI (it bundles its own Java), pinned with the
 # SHA-256 sums GitHub publishes for the release (https://github.com/cryptomator/cli/releases)
 CRYPTOMATOR_VERSION="0.7.1"
@@ -172,6 +173,7 @@ check_system_deps() {
     fi
     pacman -Q librsvg >/dev/null 2>&1 || warn "librsvg is not installed - SVG images won't preview (sudo pacman -S librsvg)"
     pacman -Q ghostscript >/dev/null 2>&1 || warn "ghostscript is not installed - PostScript and EPS files won't preview (sudo pacman -S ghostscript)"
+    pacman -Q ntfs-3g >/dev/null 2>&1 || warn "ntfs-3g is not installed - drives can't be formatted or repaired as NTFS (sudo pacman -S ntfs-3g)"
     pacman -Q webkit2gtk-4.1 >/dev/null 2>&1 || warn "webkit2gtk-4.1 is not installed - HTML files preview only as source, not as the page (sudo pacman -S webkit2gtk-4.1)"
     info "System dependencies OK"
 }

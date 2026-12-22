@@ -10,6 +10,7 @@ gi.require_version("Gdk", "3.0")  # else gi picks Gdk 4.0, which clashes with Gt
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import actions, archive, clipboard, commands, fm1, media, style, trash, updates, vaults  # noqa: E402
+from .driveops import DriveOps  # noqa: E402
 from .fileops import FileOps  # noqa: E402
 from .columns import APPLICATIONS, HOME, Entry, MillerView, column_width, describe, git_branch, human_date, human_size, short_path  # noqa: E402
 from .preview import Preview  # noqa: E402
@@ -241,6 +242,7 @@ class Window(Gtk.ApplicationWindow):
         self._hidden_at = None       # where the dialog was before a drag out hid it
         self.fileops = FileOps(self)
         self.vaults = vaults.Vaults()     # the encrypted vaults this qfm has unlocked
+        self.driveops = DriveOps(self)    # the drives' menu in the sidebar
         self._apply_window_hint()
         self.set_default_size(*self._mode_size(options["window_mode"]))
         self.set_icon_name("system-file-manager")
@@ -317,7 +319,8 @@ class Window(Gtk.ApplicationWindow):
         # drives: USB sticks, SD cards, phones, other partitions - as they come and go
         self.volumes = Gio.VolumeMonitor.get()
         for signal in ("mount-added", "mount-removed", "mount-changed",
-                       "volume-added", "volume-removed", "volume-changed"):
+                       "volume-added", "volume-removed", "volume-changed",
+                       "drive-connected", "drive-disconnected", "drive-changed"):
             self.volumes.connect(signal, lambda *_: self.rebuild_sidebar())
         self.sidebar.connect("key-press-event", self._on_sidebar_key)
         self.sidebar.connect("button-press-event", self._on_sidebar_button)
@@ -923,18 +926,25 @@ class Window(Gtk.ApplicationWindow):
             if volume.get_mount() is None and volume.can_mount():
                 found.append({"name": volume.get_name(), "path": None, "icon": volume.get_symbolic_icon(),
                               "mount": None, "volume": volume})
+        for drive in self.volumes.get_connected_drives():     # sticks with nothing readable: to format
+            if (drive.has_media() and not drive.get_volumes()
+                    and (drive.is_removable() or drive.is_media_removable())):
+                found.append({"name": f"{drive.get_name()} (unformatted)", "path": None,
+                              "icon": drive.get_symbolic_icon(), "mount": None, "volume": None, "drive": drive})
         return found
 
     def _device_row(self, device):
         row = Gtk.ListBoxRow()
         row.path, row.section, row.volume = device["path"], "devices", device["volume"]
+        row.device = device
         box = Gtk.Box(spacing=8)
         row.icon = Gtk.Image.new_from_gicon(device["icon"], Gtk.IconSize.MENU)
         box.pack_start(row.icon, False, False, 0)
         label = Gtk.Label(label=device["name"], xalign=0, ellipsize=Pango.EllipsizeMode.END)
         if device["path"] is None:
             label.get_style_context().add_class("qfm-preview-key")     # not mounted yet
-            row.set_tooltip_text(f"{device['name']} - not mounted; click to mount it")
+            row.set_tooltip_text(f"{device['name']} - not mounted; click to mount it" if device["volume"]
+                                 else "Nothing readable on it - right-click to format it")
         else:
             row.set_tooltip_text(short_path(device["path"]))
         box.pack_start(label, True, True, 0)
@@ -952,7 +962,7 @@ class Window(Gtk.ApplicationWindow):
     def _vault_row(self, vault, mount):
         """An unlocked vault, under the drives: click to open it, its lock button locks it."""
         row = Gtk.ListBoxRow()
-        row.path, row.section, row.volume = mount, "devices", None
+        row.path, row.section, row.volume, row.vault = mount, "devices", None, vault
         box = Gtk.Box(spacing=8)
         row.icon = Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU)
         box.pack_start(row.icon, False, False, 0)
@@ -1081,7 +1091,19 @@ class Window(Gtk.ApplicationWindow):
 
         eject = mount.can_eject()
         operation = Gtk.MountOperation(parent=self)
-        if eject:
+        drive = mount.get_drive()
+        if drive is not None and drive.can_stop():
+            # a USB stick or card reader: "safely remove" - every partition unmounted, then the
+            # drive powered off, so it leaves the sidebar (a plain eject leaves it there, unmounted)
+            def stopped(drive, result):
+                try:
+                    drive.stop_finish(result)
+                    self.flash(f"{name} can be removed now")
+                except GLib.Error as err:
+                    self.flash(f"Could not eject {name}: {err.message}", error=True)
+                self.rebuild_sidebar()
+            drive.stop(Gio.MountUnmountFlags.NONE, operation, None, stopped)
+        elif eject:
             mount.eject_with_operation(Gio.MountUnmountFlags.NONE, operation, None, done)
         else:
             mount.unmount_with_operation(Gio.MountUnmountFlags.NONE, operation, None, done)
@@ -1181,10 +1203,14 @@ class Window(Gtk.ApplicationWindow):
 
     def _on_sidebar_button(self, listbox, event):
         """Right-click on a bookmark: Open, Remove Bookmark. On a Frequent folder: Open,
-        Bookmark, Remove from Frequent."""
+        Bookmark, Remove from Frequent. On a drive or an unlocked vault: their menu (driveops)."""
         if event.type != Gdk.EventType.BUTTON_PRESS or event.get_button()[1] != 3:
             return False
         row = listbox.get_row_at_y(int(event.y))
+        if row is not None and getattr(row, "vault", None):
+            return self.driveops.vault_menu(row, event)
+        if row is not None and getattr(row, "device", None):
+            return self.driveops.menu(row, event)
         if row is None or getattr(row, "section", None) not in ("bookmarks", "frequent") or not row.path:
             return False
         menu = Gtk.Menu()

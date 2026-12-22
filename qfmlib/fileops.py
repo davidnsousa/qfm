@@ -855,15 +855,16 @@ class FileOps:
 
     # -- encrypted vaults (Cryptomator) ---------------------------------------
 
-    def new_vault(self, then_move=None):
-        """A new encrypted vault in the focused folder: name, then password (twice); it's
-        unlocked and shown right away. then_move: paths to move into it once it's open."""
-        column = self._column()
-        if column is None or not self._writable():
-            return
+    def new_vault(self, then_move=None, dest=None):
+        """A new encrypted vault in dest (default: the focused folder): name, then password
+        (twice); it's unlocked and shown right away. then_move: paths to move into it once it's open."""
+        if dest is None:
+            column = self._column()
+            if column is None or not self._writable():
+                return
+            dest = column.path
         if vaults.cli() is None:
             return self.win.flash(vaults.HELP_INSTALL, error=True)
-        dest = column.path
         icon = Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU)
 
         def named(name):

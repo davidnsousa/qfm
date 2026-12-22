@@ -32,6 +32,10 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
   normal folder; **Move into Vault…** puts files in. Unlocked vaults are listed in the sidebar
   with a lock button, and closing qfm locks them all. On other computers and phones the same
   vault opens with the Cryptomator app (Windows, macOS, Linux, Android, iOS).
+- Drives (USB sticks, SD cards, external disks) have a right-click menu in the sidebar: Open,
+  Open in Terminal, Unmount, Eject, New Encrypted Vault Here, Rename, Check and Repair,
+  Format (exFAT, FAT32, NTFS or ext4) and Properties. Only removable drives can be formatted,
+  never the system disk. A stick with nothing readable on it is listed as unformatted.
 - Optional thumbnails in the columns for images, PDFs and 3D models (and videos with a
   video thumbnailer installed), shared with other file managers' thumbnail cache.
 - Folder sizes in the Size column, and sorting folders by size.
