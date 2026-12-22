@@ -2059,9 +2059,8 @@ class App(Gtk.Application):
                 self.fm1.start(self.get_dbus_connection())
         if args:
             self.window.go_to(args[0])
-        elif new:       # where you left off: the last item selected, but not opened
+        elif new:       # where you left off: the last item selected (a locked vault stays locked)
             last = self.window.options["last"]
-            self.window.view.quiet_start = True
             if last and last != HOME and os.path.lexists(last):
                 self.window.view.go_to(os.path.dirname(last), select=os.path.basename(last))
             else:

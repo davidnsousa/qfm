@@ -915,7 +915,6 @@ class MillerView(Gtk.ScrolledWindow):
         self.focus_index = 0
         self._focus_selected = False
         self._open_timer = 0
-        self.quiet_start = False  # set as qfm starts: its first selection opens no column
         self._reveal_target = None
         self.dragging = None      # paths being dragged out of a column (None: a drag from another app)
         self.drag_outcome = None  # during a drag out: "failed" (cancelled/refused), "here" (dropped onto qfm)
@@ -1072,9 +1071,6 @@ class MillerView(Gtk.ScrolledWindow):
         self.truncate(self.columns.index(column))
         many = column.marked if len(column.marked) > 1 else None
         self.window.selection_changed(entry, many)
-        if entry is not None and self.quiet_start:
-            self.quiet_start = False    # (qfm just started: its first selection opens nothing)
-            return
         if entry is not None and self._opens(entry) and not entry.container and not many:
             self._open_timer = GLib.timeout_add(OPEN_DELAY, self._open_child, column, entry)
 
