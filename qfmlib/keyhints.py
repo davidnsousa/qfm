@@ -12,9 +12,12 @@ class KeyHints:
     def __init__(self, win, overlay, hints):
         """hints: {modifier mask: function -> [(widget, key text)]} for the buttons with a shortcut."""
         self.win, self.hints = win, hints
-        self.layer = Gtk.Fixed()
+        self.overlay = overlay
+        self.layer = Gtk.Fixed(no_show_all=True)
         overlay.add_overlay(self.layer)
         overlay.set_overlay_pass_through(self.layer, True)
+        # shown only while badges are up: even passing clicks through, a layer over the whole
+        # window hides everything under it from drag and drop
         self.timer = 0
         win.connect("key-press-event", self._on_press)
         win.connect("key-release-event", lambda *_: self.hide())
@@ -33,10 +36,11 @@ class KeyHints:
 
     def _show(self, mod):
         self.timer = 0
+        self.layer.show()
         for widget, text in self.hints[mod]():
             if not widget.is_drawable():
                 continue
-            spot = widget.translate_coordinates(self.layer, 0, 0)
+            spot = widget.translate_coordinates(self.overlay, 0, 0)     # (the layer covers it)
             if spot is None:
                 continue
             badge = Gtk.Label(label=text)
@@ -46,8 +50,8 @@ class KeyHints:
             height = badge.get_preferred_height()[1]
             badge.set_size_request(width, height)
             alloc = widget.get_allocation()
-            x = min(spot[0] + alloc.width - width + 3, self.layer.get_allocated_width() - width)
-            y = min(spot[1] + alloc.height - height + 3, self.layer.get_allocated_height() - height)
+            x = min(spot[0] + alloc.width - width + 3, self.overlay.get_allocated_width() - width)
+            y = min(spot[1] + alloc.height - height + 3, self.overlay.get_allocated_height() - height)
             self.layer.put(badge, max(0, x), max(0, y))
         return False
 
@@ -57,4 +61,5 @@ class KeyHints:
             self.timer = 0
         for badge in self.layer.get_children():
             badge.destroy()
+        self.layer.hide()
         return False
