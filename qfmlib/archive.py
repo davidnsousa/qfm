@@ -1,6 +1,7 @@
 """Archives (zip, tar.*, 7z, rar, iso, …) through libarchive: listing their contents as
-folders, extracting members, and creating archives. Inside qfm an archive's contents have
+folders, extracting members, and creating archives - password-protected (encrypted) zips too. Inside qfm an archive's contents have
 paths like a real folder's ("~/a.zip/docs/x.txt"); split() tells them apart."""
+import contextlib
 import os
 import stat
 import tempfile
@@ -25,6 +26,49 @@ FORMATS = {".zip": ("zip", None), ".tar.gz": ("gnutar", "gzip"), ".tar.xz": ("gn
            ".tar.zst": ("gnutar", "zstd"), ".7z": ("7zip", None)}
 TEMP_DIR = os.path.join(tempfile.gettempdir(), f"qfm-{os.getuid()}")   # files opened from archives
 Error = libarchive.ArchiveError
+# Encrypted archives: AES-256 zip, which 7-Zip, WinRAR, Keka, The Unarchiver, phones' file apps
+# and Linux's archive tools open with the password (the names inside stay readable)
+ENCRYPTED_SUFFIX = ".zip"
+passwords = {}      # archive path -> its password, typed this session (kept in memory only)
+
+
+class NeedPassword(Error):
+    """The archive at path is encrypted and its password wasn't given (wrong: or was wrong)."""
+
+    def __init__(self, path, wrong):
+        super().__init__("Wrong password" if wrong else "It needs a password")
+        self.path, self.wrong = path, wrong
+
+    def __str__(self):
+        return self.msg
+
+
+@contextlib.contextmanager
+def _open(path):
+    """libarchive.file_reader with the archive's password, if one was given."""
+    try:
+        with libarchive.file_reader(path, passphrase=passwords.get(path)) as reader:
+            yield reader
+    except NeedPassword:
+        raise
+    except Error as err:
+        if err.msg in ("Passphrase required for this entry", "Incorrect passphrase"):
+            raise NeedPassword(path, path in passwords) from err
+        raise
+
+
+def check_password(path, password):
+    """Does password open the encrypted archive at path? (Reads a little of its first file.)"""
+    try:
+        with libarchive.file_reader(path, passphrase=password) as reader:
+            for e in reader:
+                if e.isreg and (e.size or 0) > 0:
+                    for _ in e.get_blocks():
+                        break
+                    return True
+    except Error:
+        return False
+    return True
 
 
 def is_archive(name):
@@ -71,7 +115,7 @@ class Listing:
 
     def __init__(self, path):
         self.folders = {"": {}}
-        with libarchive.file_reader(path) as reader:
+        with _open(path) as reader:
             for e in reader:
                 inner = clean(e.pathname)
                 if inner:
@@ -152,14 +196,19 @@ def extract(path, inners, dest, unique):
         is_dir = bool(member and member.is_dir)
         tops[inner] = unique(dest, os.path.basename(inner), is_dir)
     dir_times = []
-    with libarchive.file_reader(path) as reader:
-        for e in reader:
-            name = clean(e.pathname)
-            for inner, top in tops.items():
-                if name == inner or name.startswith(inner + "/"):
-                    target = os.path.join(dest, top, name[len(inner) + 1:]) if name != inner else os.path.join(dest, top)
-                    _write(e, target, dir_times)
-                    break
+    try:
+        with _open(path) as reader:
+            for e in reader:
+                name = clean(e.pathname)
+                for inner, top in tops.items():
+                    if name == inner or name.startswith(inner + "/"):
+                        target = os.path.join(dest, top, name[len(inner) + 1:]) if name != inner else os.path.join(dest, top)
+                        _write(e, target, dir_times)
+                        break
+    except NeedPassword:
+        for top in tops.values():       # (each name was free): nothing half-extracted stays
+            _remove(os.path.join(dest, top))
+        raise
     for target, mtime in dir_times:
         os.utime(target, (mtime, mtime))
     for inner, top in tops.items():     # folders only listed implicitly still exist
@@ -198,15 +247,27 @@ def extract_all(path, dest, unique):
         return extract(path, list(top), dest, unique)[0]
     folder = unique(dest, strip_suffix(os.path.basename(path)), True)
     os.makedirs(os.path.join(dest, folder))
-    extract(path, list(top), os.path.join(dest, folder), unique)
+    try:
+        extract(path, list(top), os.path.join(dest, folder), unique)
+    except NeedPassword:
+        _remove(os.path.join(dest, folder))
+        raise
     return folder
+
+
+def _remove(path):
+    import shutil
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.lexists(path):
+        os.remove(path)
 
 
 def read_members(path, inners, limit):
     """{inner: bytes} for the regular files among inners no bigger than limit bytes, read into
     memory in one pass over the archive (stops once it has them all)."""
     want, found = {clean(i) for i in inners}, {}
-    with libarchive.file_reader(path) as reader:
+    with _open(path) as reader:
         for e in reader:
             name = clean(e.pathname)
             if name in want and e.isreg and (e.size or 0) <= limit:
@@ -241,9 +302,11 @@ def clean_temp(max_age=86400):
             pass
 
 
-def create(target, paths, suffix):
-    """Write the files/folders at paths into a new archive target (format by suffix)."""
-    fmt, flt = FORMATS[suffix]
-    with libarchive.file_writer(target, fmt, flt) as writer:
+def create(target, paths, suffix, password=None):
+    """Write the files/folders at paths into a new archive target (format by suffix); with a
+    password, an encrypted (AES-256) zip, whatever suffix says."""
+    fmt, flt = FORMATS[ENCRYPTED_SUFFIX if password else suffix]
+    options = "zip:encryption=aes256" if password else ""
+    with libarchive.file_writer(target, fmt, flt, options=options, passphrase=password or None) as writer:
         for p in paths:
             writer.add_files(p, pathname=os.path.basename(p))

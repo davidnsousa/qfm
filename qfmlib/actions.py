@@ -72,6 +72,9 @@ def real_paths(entries):
 def launch(win, app, entries):
     try:
         files = [Gio.File.new_for_path(p) for p in real_paths(entries)]
+    except archive.NeedPassword as err:
+        win.fileops.ask_password(err, lambda: launch(win, app, entries))
+        return
     except (archive.Error, OSError) as err:
         win.flash(f"Could not extract {what(entries)}: {str(err).split(' (errno=')[0]}", error=True)
         return
@@ -538,6 +541,7 @@ def fill_actions(menu, win, entry, entries):
         menu.separator()
     if targets and not read_only:
         menu.item("Compress…", ops.compress, "package-x-generic-symbolic")
+        menu.item("Encrypt…", ops.encrypt, "channel-secure-symbolic")
     if archives and len(archives) == len(targets):
         menu.item("Extract Here", ops.extract_here, "archive-extract-symbolic")
     if (archives and len(archives) == len(targets)) or (ops.in_archive() and targets):

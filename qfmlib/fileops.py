@@ -108,6 +108,8 @@ def in_background(win, busy, work, done):
         try:
             work()
             error = None
+        except archive.NeedPassword as err:
+            error = err                 # (done asks for the password and tries again)
         except OSError as err:
             error = f"{err.strerror or err}: {short_path(err.filename) if err.filename else ''}".rstrip(": ")
         except shutil.Error as err:
@@ -708,6 +710,20 @@ class FileOps:
 
     # -- archives ------------------------------------------------------------
 
+    def ask_password(self, err, retry):
+        """An encrypted archive needs its password (err: archive.NeedPassword): ask for it,
+        check it, remember it for this session, then retry()."""
+        name = os.path.basename(err.path)
+
+        def given(password):
+            if not archive.check_password(err.path, password):
+                return "Wrong password"
+            archive.passwords[err.path] = password
+            GLib.idle_add(lambda: retry() and False)
+
+        self.win.prompt.ask_password(f"Password for {name}:", given, "Open", icon=self._icon_of(err.path),
+                                     detail="Wrong password - try again" if err.wrong else "It's encrypted")
+
     def _extract(self, path, inners, dest):
         """Extract members of the archive at path into dest, in the background."""
         names = []
@@ -717,7 +733,9 @@ class FileOps:
             names.extend(archive.extract(path, inners, dest, unique_name))
 
         def done(error):
-            if error:
+            if isinstance(error, archive.NeedPassword):
+                self.ask_password(error, lambda: self._extract(path, inners, dest))
+            elif error:
                 self.win.flash(f"Extract failed: {error}", error=True)
             else:
                 self._select_in(dest, names)
@@ -736,7 +754,13 @@ class FileOps:
                 names.append(archive.extract_all(e.path, dest, unique_name))
 
         def done(error):
-            if error:
+            if isinstance(error, archive.NeedPassword):
+                if names:       # the ones before it are out: say so, then the rest after the password
+                    self._select_in(dest, names)
+                    self._record_created(f"extracting {len(names)} archive(s)", dest, names)
+                rest = archives[len(names):]
+                self.ask_password(error, lambda: self._extract_archives(rest, dest))
+            elif error:
                 self.win.flash(f"Extract failed: {error}", error=True)
             else:
                 self._select_in(dest, names)
@@ -801,7 +825,31 @@ class FileOps:
 
         self.win.prompt.ask_text(f"Compress {self._what(targets)} to:", initial, compress, "Compress", extra=formats)
 
-    def _compress(self, targets, paths, dest, name, suffix):
+    def encrypt(self):
+        """Put the selection into a new password-protected (AES-256) zip next to it: it opens
+        with the password on Windows, macOS, Linux and phones. The originals stay as they are."""
+        targets, column = self.win.targets(), self._column()
+        if not targets or not self._writable():
+            return
+        initial = (archive.strip_suffix(targets[0].name) if len(targets) == 1
+                   else os.path.basename(column.path) or "Encrypted")
+        dest, paths = column.path, [e.path for e in targets]
+        icon = self._icon_of(paths[0]) if len(paths) == 1 else None
+
+        def named(name):
+            if name_error(name):
+                return name_error(name)
+
+            def password(text):
+                self._compress(targets, paths, dest, name, archive.ENCRYPTED_SUFFIX, text)
+            self.win.prompt.ask_password(
+                f"Password for {name}{archive.ENCRYPTED_SUFFIX}:", password, "Encrypt", repeat=True, icon=icon,
+                detail="Opens with it anywhere (on Windows with 7-Zip or WinRAR). Names inside stay visible.")
+
+        self.win.prompt.ask_text(f"Encrypt {self._what(targets)} into a zip named:", initial, named, "Next",
+                                 icon=icon)
+
+    def _compress(self, targets, paths, dest, name, suffix, password=None):
         target_name = unique_name(dest, name + suffix, False)
         if not target_name.endswith(suffix):     # unique_name split ".gz" off ".tar.gz"
             stem, n = name, 2
@@ -812,7 +860,7 @@ class FileOps:
 
         def work():
             try:
-                archive.create(target, paths, suffix)
+                archive.create(target, paths, suffix, password)
             except BaseException:
                 if os.path.exists(target):
                     os.remove(target)      # no half-written archives
@@ -823,11 +871,29 @@ class FileOps:
                 self.win.flash(f"Compress failed: {error}", error=True)
             else:
                 self._select_in(dest, [target_name])
-                self.win.flash(f"Created {target_name}")
-                self._record_created(f"compressing to {target_name}", dest, [target_name])
+                self._record_created(f"{'encrypting' if password else 'compressing'} to {target_name}",
+                                     dest, [target_name])
+                if password:
+                    archive.passwords[target] = password    # (browse it right away without asking)
+                    self._offer_trash_originals(target_name, paths)
+                else:
+                    self.win.flash(f"Created {target_name}")
             return False
 
-        in_background(self.win, f"Compressing {self._what(targets)}…", work, done)
+        in_background(self.win, f"{'Encrypting' if password else 'Compressing'} {self._what(targets)}…",
+                      work, done)
+
+    def _offer_trash_originals(self, target_name, paths):
+        """After encrypting: the unencrypted originals can go to the trash (y), or stay (n)."""
+        left = [p for p in paths if os.path.lexists(p)]
+        if not left:
+            return self.win.flash(f"Created {target_name}, encrypted")
+        what = f"“{os.path.basename(left[0])}”" if len(left) == 1 else f"the {len(left)} originals"
+        self.win.prompt.choose(f"Encrypted into {target_name}. Move {what} to the trash?", [
+            ("m", "Move to Trash", lambda: self.trash_paths(left)),
+            ("k", "Keep", lambda: self.win.flash(f"Created {target_name}, encrypted - the originals are still here")),
+        ], detail="Not erased: they stay readable in the trash until it's emptied. Ctrl+Z brings them back",
+            icon=self._icon_of(left[0]) if len(left) == 1 else None)
 
     # -- the trash -----------------------------------------------------------
 

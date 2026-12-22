@@ -119,6 +119,38 @@ class PromptBar(Gtk.Revealer):
         self._show(entry)
         entry.select_region(*(select or (0, -1)))
 
+    def ask_password(self, label, on_ok, ok_label="OK", repeat=False, detail=None, icon=None):
+        """A password, typed hidden. repeat: a second field it must match (for a new one).
+        on_ok(password) returns what's wrong (the question stays) or None."""
+        middle = self._start("text", label, ok_label, on_ok, icon=icon)
+        if detail:
+            note = Gtk.Label(label=detail, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            note.get_style_context().add_class("qfm-preview-key")
+            self.title_box.pack_start(note, False, False, 0)
+        entries = []
+        for placeholder in ("password", "repeat it") if repeat else ("password",):
+            entry = Gtk.Entry(visibility=False, hexpand=True, placeholder_text=placeholder,
+                              input_purpose=Gtk.InputPurpose.PASSWORD)
+            entry.connect("activate", lambda *_: self.accept())
+            middle.pack_start(entry, True, True, 0)
+            entries.append(entry)
+        show = Gtk.CheckButton(label="Show")
+        show.connect("toggled", lambda b: [e.set_visibility(b.get_active()) for e in entries])
+        middle.pack_start(show, False, False, 0)
+        self._value = lambda: (entries[0].get_text(),)
+
+        def changed(*_):
+            texts = [e.get_text() for e in entries]
+            problem = None
+            if repeat and texts[1] and texts[0] != texts[1]:
+                problem = "The two don't match"
+            self._say(problem or "")
+            self.ok_button.set_sensitive(bool(texts[0]) and len(set(texts)) == 1)
+        for entry in entries:
+            entry.connect("changed", changed)
+        changed()
+        self._show(entries[0])
+
     def ask_fields(self, label, fields, on_ok, ok_label="OK", on_change=None):
         """Several lines of text side by side: fields = [(placeholder, initial)]. on_change(*texts)
         returns (a note, is it an error) shown as they type (e.g. what a rename will do)."""

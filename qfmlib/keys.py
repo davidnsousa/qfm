@@ -56,6 +56,7 @@ SHORTCUTS = [
         ("→ / Enter on an archive", "browse it like a folder (read-only)"),
         ("Ctrl+C, then Ctrl+V in a folder", "extract what's selected inside it"),
         ("menu: Compress… / Extract Here / Extract To…", "make or unpack archives"),
+        ("menu: Encrypt…", "a password-protected zip of the selection (opens on any system)"),
     ]),
     ("Bookmarks and colors", [
         ("Ctrl+D", "bookmark / unbookmark the selection"),

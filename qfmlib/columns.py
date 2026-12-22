@@ -830,6 +830,10 @@ class Column(Gtk.Overlay):
         if self.archive is not None:      # out of an archive: hand over extracted copies
             try:
                 paths = archive.to_temp(self.archive, [e.inner for e in entries])
+            except archive.NeedPassword as err:     # (the drag can't wait: drag again after)
+                GLib.idle_add(lambda: self.view.window.fileops.ask_password(
+                    err, lambda: self.view.window.flash("Now drag it again")) and False)
+                return
             except (archive.Error, OSError) as err:
                 self.view.window.flash(f"Could not extract: {err}", error=True)
                 return
