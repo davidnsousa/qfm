@@ -30,7 +30,7 @@ GRID_LIMIT = 24               # thumbnails loaded at a time (more as the grid is
 GRID_CELL = 80                # their size, in pixels
 SIZE_SECONDS = 1.5            # time spent adding up a folder's total size before showing "so far"
 # the Preview tab's one line: these properties, worded so they read without their names
-SUMMARY = (("Size", "{}"), ("Dimensions", "{}"), ("Pages", "{} pages"), ("Duration", "{}"),
+SUMMARY = (("Vault", "{}"), ("Size", "{}"), ("Dimensions", "{}"), ("Pages", "{} pages"), ("Duration", "{}"),
            ("Triangles", "{} triangles"), ("Contains", "{}"), ("Items", "{} items"), ("Total size", "{}"),
            ("Files", "{} files"), ("Folders", "{} folders"))
 PERMISSION_BITS = (("Owner", (stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR)),
@@ -66,7 +66,9 @@ VECTOR_DPI = 110                   # PostScript pages are rendered at this resol
 
 
 def kind_of(entry):
-    """How to preview entry: folder, archive, image, pdf, vector, model, media, text, maybe-text or None."""
+    """How to preview entry: vault, folder, archive, image, pdf, vector, model, media, text, maybe-text or None."""
+    if entry.is_dir and entry.vault:
+        return "vault"
     if entry.is_dir:
         return "folder"
     if entry.archive is None and archive.is_archive(entry.name):
@@ -819,6 +821,11 @@ class Preview(Gtk.Box):
                 elif kind == "folder":
                     extra = [("Items", count_items(source, show_hidden)),
                              total_row(*folder_size([source], time.monotonic() + SIZE_SECONDS))]
+                elif kind == "vault":
+                    unlocked = self.window.vaults.mount_of(entry.path)
+                    extra = [("Vault", "Unlocked - Enter or → opens it" if unlocked
+                              else "Locked - Enter or → asks its password"),
+                             ("Elsewhere", "opens with the Cryptomator app (Windows, macOS, Linux, phones)")]
                 elif kind == "archive":
                     files, folders, size = archive.listing(source).totals()
                     extra = [("Contains", f"{files} file{'s' if files != 1 else ''}, "
@@ -989,7 +996,8 @@ class Preview(Gtk.Box):
     def _basic_rows(self, entry):
         """Kind and size first (the worker adds dimensions, duration, … after them), then where
         it is, dates, permissions, owner, disk. Things inside archives only have what the archive keeps."""
-        rows = [("Kind", "Folder" if entry.is_dir else describe(entry.content_type))]
+        rows = [("Kind", "Encrypted vault" if entry.vault else "Folder" if entry.is_dir
+                 else describe(entry.content_type))]
         if not entry.is_dir:
             rows.append(("Type", entry.content_type))
             exact = f" ({entry.size:,} bytes)" if entry.size >= 1000 else ""

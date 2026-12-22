@@ -56,7 +56,13 @@ SHORTCUTS = [
         ("→ / Enter on an archive", "browse it like a folder (read-only)"),
         ("Ctrl+C, then Ctrl+V in a folder", "extract what's selected inside it"),
         ("menu: Compress… / Extract Here / Extract To…", "make or unpack archives"),
-        ("menu: Encrypt…", "a password-protected zip of the selection (opens on any system)"),
+    ]),
+    ("Encrypted vaults (Cryptomator)", [
+        ("menu: New Encrypted Vault…", "a folder where everything (names too) is encrypted with a password"),
+        ("→ / Enter on a vault (lock icon)", "unlock it with its password and open it"),
+        ("menu: Move into Vault…", "move the selection into an unlocked vault (or a new one)"),
+        ("an unlocked vault in the sidebar", "click to open; its lock button locks it (closing qfm locks all)"),
+        ("on other computers and phones", "open the same vault with the Cryptomator app"),
     ]),
     ("Bookmarks and colors", [
         ("Ctrl+D", "bookmark / unbookmark the selection"),

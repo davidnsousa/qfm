@@ -1,5 +1,6 @@
 """Archives (zip, tar.*, 7z, rar, iso, …) through libarchive: listing their contents as
-folders, extracting members, and creating archives - password-protected (encrypted) zips too. Inside qfm an archive's contents have
+folders, extracting members, and creating archives. Password-protected archives open once their
+password is given (passwords). Inside qfm an archive's contents have
 paths like a real folder's ("~/a.zip/docs/x.txt"); split() tells them apart."""
 import contextlib
 import os
@@ -26,9 +27,6 @@ FORMATS = {".zip": ("zip", None), ".tar.gz": ("gnutar", "gzip"), ".tar.xz": ("gn
            ".tar.zst": ("gnutar", "zstd"), ".7z": ("7zip", None)}
 TEMP_DIR = os.path.join(tempfile.gettempdir(), f"qfm-{os.getuid()}")   # files opened from archives
 Error = libarchive.ArchiveError
-# Encrypted archives: AES-256 zip, which 7-Zip, WinRAR, Keka, The Unarchiver, phones' file apps
-# and Linux's archive tools open with the password (the names inside stay readable)
-ENCRYPTED_SUFFIX = ".zip"
 passwords = {}      # archive path -> its password, typed this session (kept in memory only)
 
 
@@ -302,11 +300,9 @@ def clean_temp(max_age=86400):
             pass
 
 
-def create(target, paths, suffix, password=None):
-    """Write the files/folders at paths into a new archive target (format by suffix); with a
-    password, an encrypted (AES-256) zip, whatever suffix says."""
-    fmt, flt = FORMATS[ENCRYPTED_SUFFIX if password else suffix]
-    options = "zip:encryption=aes256" if password else ""
-    with libarchive.file_writer(target, fmt, flt, options=options, passphrase=password or None) as writer:
+def create(target, paths, suffix):
+    """Write the files/folders at paths into a new archive target (format by suffix)."""
+    fmt, flt = FORMATS[suffix]
+    with libarchive.file_writer(target, fmt, flt) as writer:
         for p in paths:
             writer.add_files(p, pathname=os.path.basename(p))

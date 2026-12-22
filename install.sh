@@ -15,6 +15,9 @@
 #                             'qfm --uninstall' works once the source
 #                             folder is gone
 #   /opt/qfm/.venv   Python venv, kept across updates
+#   /opt/qfm/cryptomator-cli   the official Cryptomator CLI (encrypted vaults),
+#                             downloaded once per version and checksum-verified,
+#                             kept across updates
 #
 # Each user's own data lives separately, in ~/.config/qfm/,
 # not under /opt.
@@ -36,7 +39,12 @@ MENU_ENTRY=yes   # yes: install an app-menu entry, no: command only
 RUNNING_ON_UPDATE=leave
 # pacman packages the app needs besides Python itself
 SYSTEM_PKGS=(python python-gobject python-cairo gtk3 gtksourceview4 poppler-glib python-libarchive-c python-numpy
-             gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk)
+             gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-gtk fuse3)
+# Encrypted vaults: the official Cryptomator CLI (it bundles its own Java), pinned with the
+# SHA-256 sums GitHub publishes for the release (https://github.com/cryptomator/cli/releases)
+CRYPTOMATOR_VERSION="0.7.1"
+CRYPTOMATOR_SHA256_x86_64="770338fea215c48a0e914a5d838054a55f74139867cef9e256e0f3800855480d"
+CRYPTOMATOR_SHA256_aarch64="f55ec8b88b8d3dd3fe7487048059a7b57de0416dcf96de47e68a0ab67119192c"
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'
 
@@ -196,6 +204,7 @@ swap_in_staged() {
     if [ -d "$INSTALL_DIR" ]; then
         info "Updating existing install at $INSTALL_DIR (needs sudo; your $COMMAND_NAME data lives in ~/.config/qfm/, never under $INSTALL_DIR)"
         [ -d "$INSTALL_DIR/.venv" ] && sudo mv "$INSTALL_DIR/.venv" "$staged/.venv"
+        [ -d "$INSTALL_DIR/cryptomator-cli" ] && sudo mv "$INSTALL_DIR/cryptomator-cli" "$staged/cryptomator-cli"
         sudo mv "$INSTALL_DIR" "$INSTALL_DIR.old"
         sudo mv "$staged" "$INSTALL_DIR"
         sudo rm -rf "$INSTALL_DIR.old"
@@ -204,6 +213,45 @@ swap_in_staged() {
         sudo mv "$staged" "$INSTALL_DIR"
     fi
     info "Copied app files to $INSTALL_DIR"
+}
+
+install_cryptomator() {
+    # The Cryptomator CLI for encrypted vaults: downloaded only when missing or a new version
+    # is pinned above; a failure leaves qfm working, just without vaults
+    local dest="$INSTALL_DIR/cryptomator-cli" arch sha asset tmp
+    if [ "$(cat "$dest/.qfm-version" 2>/dev/null)" = "$CRYPTOMATOR_VERSION" ]; then
+        info "Cryptomator CLI $CRYPTOMATOR_VERSION already installed"
+        return
+    fi
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64)  sha="$CRYPTOMATOR_SHA256_x86_64";  asset="linux-x64" ;;
+        aarch64) sha="$CRYPTOMATOR_SHA256_aarch64"; asset="linux-aarch64" ;;
+        *) warn "No Cryptomator CLI for $arch - encrypted vaults won't be available"; return ;;
+    esac
+    asset="cryptomator-cli-$CRYPTOMATOR_VERSION-$asset.zip"
+    tmp="$(mktemp -d)"
+    info "Downloading the Cryptomator CLI $CRYPTOMATOR_VERSION (for encrypted vaults, about 45 MB)"
+    if ! curl -fsSL -o "$tmp/$asset" "https://github.com/cryptomator/cli/releases/download/$CRYPTOMATOR_VERSION/$asset"; then
+        warn "Could not download the Cryptomator CLI - encrypted vaults won't be available until install.sh runs again"
+        rm -rf "${tmp:?}"; return
+    fi
+    if ! echo "$sha  $tmp/$asset" | sha256sum -c --quiet -; then
+        warn "The Cryptomator CLI download doesn't match its published checksum - not installed"
+        rm -rf "${tmp:?}"; return
+    fi
+    mkdir "$tmp/x" && bsdtar -xf "$tmp/$asset" -C "$tmp/x"
+    if [ ! -x "$tmp/x/cryptomator-cli/bin/cryptomator-cli" ]; then
+        warn "The Cryptomator CLI download looks wrong - not installed"
+        rm -rf "${tmp:?}"; return
+    fi
+    echo "$CRYPTOMATOR_VERSION" > "$tmp/x/cryptomator-cli/.qfm-version"
+    sudo rm -rf "${dest:?}"
+    sudo mv "$tmp/x/cryptomator-cli" "$dest"
+    sudo chown -R root:root "$dest"
+    sudo chmod -R a+rX "$dest"
+    rm -rf "${tmp:?}"
+    info "Installed the Cryptomator CLI $CRYPTOMATOR_VERSION at $dest"
 }
 
 manage_symlink() {
@@ -333,6 +381,7 @@ main() {
     manage_symlink
     install_desktop_file
     setup_venv
+    install_cryptomator
     install_deps
     save_installed_date "$source_dir"
     if [ -n "$restart_args" ]; then

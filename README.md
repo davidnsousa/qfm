@@ -25,6 +25,13 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
 - Archives (zip, tar, 7z, rar, iso) browse like folders, with their own background colour.
   Documents and packages that are archives inside (Office and LibreOffice files, EPUB,
   comic books, JAR, APK, wheels, 3MF…) open normally with Enter; → looks inside them.
+  Password-protected archives ask for their password when you open or extract something.
+- Encrypted vaults ([Cryptomator](https://cryptomator.org) format): **New Encrypted Vault…**
+  makes a folder where everything, file names included, is encrypted with a password. It can
+  live anywhere, a USB stick included. Enter on a vault asks its password and opens it like a
+  normal folder; **Move into Vault…** puts files in. Unlocked vaults are listed in the sidebar
+  with a lock button, and closing qfm locks them all. On other computers and phones the same
+  vault opens with the Cryptomator app (Windows, macOS, Linux, Android, iOS).
 - Optional thumbnails in the columns for images, PDFs and 3D models (and videos with a
   video thumbnailer installed), shared with other file managers' thumbnail cache.
 - Folder sizes in the Size column, and sorting folders by size.
@@ -71,7 +78,9 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
 
 ## Requirements
 
-Arch Linux and X11. `install.sh` installs the required packages with pacman.
+Arch Linux and X11. `install.sh` installs the required packages with pacman. For encrypted
+vaults it also downloads the official [Cryptomator CLI](https://github.com/cryptomator/cli)
+(about 45 MB, checked against its published checksum) into `/opt/qfm/cryptomator-cli`.
 
 ## Install
 

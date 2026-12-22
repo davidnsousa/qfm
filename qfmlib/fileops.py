@@ -9,8 +9,8 @@ from urllib.parse import unquote, urlparse
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import archive, clipboard, templates, trash as trashcan
-from .transfer import Job, copy_item, tree_size
+from . import archive, clipboard, templates, trash as trashcan, vaults
+from .transfer import Job, copy_item
 from .columns import Entry, human_date, human_size, short_path
 
 
@@ -825,34 +825,7 @@ class FileOps:
 
         self.win.prompt.ask_text(f"Compress {self._what(targets)} to:", initial, compress, "Compress", extra=formats)
 
-    def encrypt(self):
-        """Put the selection into a new password-protected (AES-256) zip next to it: it opens
-        with the password on Windows, macOS, Linux and phones. The originals stay as they are."""
-        targets, column = self.win.targets(), self._column()
-        if not targets or not self._writable():
-            return
-        initial = (archive.strip_suffix(targets[0].name) if len(targets) == 1
-                   else os.path.basename(column.path) or "Encrypted")
-        dest, paths = column.path, [e.path for e in targets]
-        if not any(tree_size(p) for p in paths):    # (zips store empty files unencrypted)
-            return self.win.flash(f"{'It is' if len(paths) == 1 else 'They are'} empty - "
-                                  "there's nothing in them to encrypt", error=True)
-        icon = self._icon_of(paths[0]) if len(paths) == 1 else None
-
-        def named(name):
-            if name_error(name):
-                return name_error(name)
-
-            def password(text):
-                self._compress(targets, paths, dest, name, archive.ENCRYPTED_SUFFIX, text)
-            self.win.prompt.ask_password(
-                f"Password for {name}{archive.ENCRYPTED_SUFFIX}:", password, "Encrypt", repeat=True, icon=icon,
-                detail="Opens with it anywhere (on Windows with 7-Zip or WinRAR). Names inside stay visible.")
-
-        self.win.prompt.ask_text(f"Encrypt {self._what(targets)} into a zip named:", initial, named, "Next",
-                                 icon=icon)
-
-    def _compress(self, targets, paths, dest, name, suffix, password=None):
+    def _compress(self, targets, paths, dest, name, suffix):
         target_name = unique_name(dest, name + suffix, False)
         if not target_name.endswith(suffix):     # unique_name split ".gz" off ".tar.gz"
             stem, n = name, 2
@@ -863,7 +836,7 @@ class FileOps:
 
         def work():
             try:
-                archive.create(target, paths, suffix, password)
+                archive.create(target, paths, suffix)
             except BaseException:
                 if os.path.exists(target):
                     os.remove(target)      # no half-written archives
@@ -874,29 +847,73 @@ class FileOps:
                 self.win.flash(f"Compress failed: {error}", error=True)
             else:
                 self._select_in(dest, [target_name])
-                self._record_created(f"{'encrypting' if password else 'compressing'} to {target_name}",
-                                     dest, [target_name])
-                if password:
-                    archive.passwords[target] = password    # (browse it right away without asking)
-                    self._offer_trash_originals(target_name, paths)
-                else:
-                    self.win.flash(f"Created {target_name}")
+                self.win.flash(f"Created {target_name}")
+                self._record_created(f"compressing to {target_name}", dest, [target_name])
             return False
 
-        in_background(self.win, f"{'Encrypting' if password else 'Compressing'} {self._what(targets)}…",
-                      work, done)
+        in_background(self.win, f"Compressing {self._what(targets)}…", work, done)
 
-    def _offer_trash_originals(self, target_name, paths):
-        """After encrypting: the unencrypted originals can go to the trash (y), or stay (n)."""
-        left = [p for p in paths if os.path.lexists(p)]
-        if not left:
-            return self.win.flash(f"Created {target_name}, encrypted")
-        what = f"“{os.path.basename(left[0])}”" if len(left) == 1 else f"the {len(left)} originals"
-        self.win.prompt.choose(f"Encrypted into {target_name}. Move {what} to the trash?", [
-            ("m", "Move to Trash", lambda: self.trash_paths(left)),
-            ("k", "Keep", lambda: self.win.flash(f"Created {target_name}, encrypted - the originals are still here")),
-        ], detail="Not erased: they stay readable in the trash until it's emptied. Ctrl+Z brings them back",
-            icon=self._icon_of(left[0]) if len(left) == 1 else None)
+    # -- encrypted vaults (Cryptomator) ---------------------------------------
+
+    def new_vault(self, then_move=None):
+        """A new encrypted vault in the focused folder: name, then password (twice); it's
+        unlocked and shown right away. then_move: paths to move into it once it's open."""
+        column = self._column()
+        if column is None or not self._writable():
+            return
+        if vaults.cli() is None:
+            return self.win.flash(vaults.HELP_INSTALL, error=True)
+        dest = column.path
+        icon = Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU)
+
+        def named(name):
+            if name_error(name):
+                return name_error(name)
+            path = os.path.join(dest, name)
+            if os.path.lexists(path):
+                return f"{name} already exists"
+
+            def password(text):
+                self._make_vault(path, text, then_move)
+            self.win.prompt.ask_password(
+                f"Password for the vault {name}:", password, "Create", repeat=True, icon=icon,
+                detail="There's no way to open it without this password - keep it somewhere safe")
+
+        self.win.prompt.ask_text("New encrypted vault:", unique_name(dest, "Vault", True), named, "Next",
+                                 check=lambda name: name_problem(dest, name), icon=icon)
+
+    def _make_vault(self, path, password, then_move):
+        name, dest = os.path.basename(path), os.path.dirname(path)
+        result = []
+
+        def work():
+            result.append(vaults.create(path, password))
+
+        def done(error):
+            error = error or result[0]
+            if error:
+                return self.win.flash(f"Could not create the vault: {error}", error=True) and False
+            self._select_in(dest, [name])
+            self.win.unlock_vault(path, password, then_move=then_move)
+            return False
+
+        in_background(self.win, f"Creating the vault {name}…", work, done)
+
+    def move_into_vault(self):
+        """Move the selection into an unlocked vault (or a new one next to it)."""
+        targets = self.win.targets()
+        if not targets or not self._writable():
+            return
+        paths = [e.path for e in targets]
+        here = self.win.vaults.vault_of(paths[0])
+        choices = [(None, os.path.basename(vault), lambda m=mount: self.transfer("cut", paths, m))
+                   for vault, mount in self.win.vaults.unlocked() if here is None or here[0] != vault]
+        choices.append((None, "New Vault…", lambda: self.new_vault(then_move=paths)))
+        detail = ("Each one is copied in encrypted, then the original is deleted (not to the trash)"
+                  if len(choices) > 1 else "No other vault is unlocked: make a new one here, or unlock one first")
+        self.win.prompt.choose(f"Move {self._what(targets)} into which vault?",
+                               choices, detail=detail,
+                               icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU))
 
     # -- the trash -----------------------------------------------------------
 
