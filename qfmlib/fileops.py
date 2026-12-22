@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlparse
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import archive, clipboard, templates, trash as trashcan
-from .transfer import Job
+from .transfer import Job, copy_item
 from .columns import Entry, human_date, human_size, short_path
 
 
@@ -119,13 +119,6 @@ def in_background(win, busy, work, done):
         GLib.idle_add(done, error)
 
     threading.Thread(target=run, daemon=True).start()
-
-
-def copy_item(source, target):
-    if os.path.isdir(source) and not os.path.islink(source):
-        shutil.copytree(source, target, symlinks=True)
-    else:
-        shutil.copy2(source, target, follow_symlinks=False)
 
 
 def remove_item(path):

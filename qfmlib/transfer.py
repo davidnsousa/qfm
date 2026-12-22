@@ -91,13 +91,13 @@ class Job:
     def _copy(self, source, target):
         if self.cancel.is_set():
             raise Cancelled
-        if os.path.islink(source):
-            os.symlink(os.readlink(source), target)
-        elif os.path.isdir(source):
+        if os.path.islink(source) and make_link(source, target):
+            pass
+        elif os.path.isdir(source) and not os.path.islink(source):
             os.mkdir(target)
             for name in sorted(os.listdir(source)):
                 self._copy(os.path.join(source, name), os.path.join(target, name))
-            shutil.copystat(source, target, follow_symlinks=False)
+            copy_meta(source, target)
         else:
             self.current = os.path.basename(source)
             with open(source, "rb") as src, open(target, "wb") as dst:
@@ -109,7 +109,42 @@ class Job:
                         break
                     dst.write(block)
                     self.copied += len(block)
-            shutil.copystat(source, target)
+            copy_meta(source, target)
+
+
+def copy_meta(source, target):
+    """Times and permissions, as far as the disk allows: USB sticks (FAT, exFAT) and phones
+    refuse permissions, and that must not fail the copy (copystat sets the times first)."""
+    try:
+        shutil.copystat(source, target)
+    except OSError:
+        pass
+
+
+def make_link(source, target):
+    """Copy the symlink source as a symlink. False if the disk can't hold symlinks (FAT, exFAT,
+    phones) and it points to a file: then copy that file instead."""
+    try:
+        os.symlink(os.readlink(source), target)
+        return True
+    except OSError as err:
+        if err.errno in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS) \
+                and os.path.isfile(source):
+            return False
+        raise
+
+
+def copy_item(source, target):
+    """Copy a file, folder or symlink to target (no progress), on any disk."""
+    if os.path.islink(source) and make_link(source, target):
+        return
+    if os.path.isdir(source) and not os.path.islink(source):
+        os.mkdir(target)
+        for name in sorted(os.listdir(source)):
+            copy_item(os.path.join(source, name), os.path.join(target, name))
+    else:
+        shutil.copyfile(source, target)
+    copy_meta(source, target)
 
 
 def _remove(path):
