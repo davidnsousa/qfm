@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlparse
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import archive, clipboard, templates, trash as trashcan
-from .transfer import Job, copy_item
+from .transfer import Job, copy_item, tree_size
 from .columns import Entry, human_date, human_size, short_path
 
 
@@ -834,6 +834,9 @@ class FileOps:
         initial = (archive.strip_suffix(targets[0].name) if len(targets) == 1
                    else os.path.basename(column.path) or "Encrypted")
         dest, paths = column.path, [e.path for e in targets]
+        if not any(tree_size(p) for p in paths):    # (zips store empty files unencrypted)
+            return self.win.flash(f"{'It is' if len(paths) == 1 else 'They are'} empty - "
+                                  "there's nothing in them to encrypt", error=True)
         icon = self._icon_of(paths[0]) if len(paths) == 1 else None
 
         def named(name):
