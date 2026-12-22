@@ -99,7 +99,7 @@ install made from a git clone.
 ## Usage
 
 ```bash
-qfm           # open at the last location
+qfm           # open where you left off (the last item selected)
 qfm PATH      # open at PATH (a file is selected in its folder)
 ```
 

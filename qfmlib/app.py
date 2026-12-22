@@ -413,15 +413,16 @@ class Window(Gtk.ApplicationWindow):
         """Show path: a folder opens focused, a file is selected in its folder. remember: a jump
         Alt+← can come back from (steps between columns aren't: they stay in view)."""
         path = os.path.abspath(os.path.expanduser(path))
-        if os.path.isdir(path) and vaults.is_vault(path):
-            return self.unlock_vault(path)      # (never its encrypted insides)
         if path.startswith(vaults.MOUNT_ROOT) and self.vaults.vault_of(path) is None:
             path = HOME                         # (a vault that's locked now)
+        vault = self._locked_vault(path)
         here = self.here()
         if remember and here and path not in (here[0], os.path.join(*here)):
             self.back.append(here)
             del self.back[:-50]
             self.forward.clear()
+        if vault:       # a locked vault (or in one) is selected: Enter or → asks its password
+            return self.view.go_to(os.path.dirname(vault), select=os.path.basename(vault))
         inside = None if os.path.exists(path) else archive.split(path)
         if inside and inside[1]:     # inside an archive: open a folder, select a file
             try:
@@ -579,7 +580,8 @@ class Window(Gtk.ApplicationWindow):
         self.many = list(many) if many else None
         self._update_status()
         if entry is not None:
-            self.options["last"] = entry.path
+            inside = self.vaults.vault_of(entry.path)     # (in a vault: the vault, locked next time)
+            self.options["last"] = inside[0] if inside else entry.path
             self._save_soon()
         if self._preview_timer:
             GLib.source_remove(self._preview_timer)
@@ -997,6 +999,15 @@ class Window(Gtk.ApplicationWindow):
         self.flash(f"Unlocking {name}…")
         self.vaults.unlock(vault, password, done)
 
+    def _locked_vault(self, path):
+        """The locked vault path is (or is in), else None - never shown from inside."""
+        probe = path
+        while probe and probe != os.sep:
+            if os.path.isdir(probe) and vaults.is_vault(probe):
+                return None if self.vaults.mount_of(probe) else probe
+            probe = os.path.dirname(probe)
+        return None
+
     def _show_vault(self, mount, then_move=None):
         self.go_to(mount)
         if then_move:
@@ -1020,7 +1031,9 @@ class Window(Gtk.ApplicationWindow):
     def _on_sidebar_activated(self, listbox, row):
         if getattr(row, "volume", None) is not None:
             return self.mount(row.volume)
-        if row.path:
+        if row.path and self._locked_vault(row.path) == row.path:
+            self.unlock_vault(row.path)     # (a bookmarked vault: clicking it is opening it)
+        elif row.path:
             self.go_to(row.path)
 
     def mount(self, volume):
@@ -2046,8 +2059,13 @@ class App(Gtk.Application):
                 self.fm1.start(self.get_dbus_connection())
         if args:
             self.window.go_to(args[0])
-        elif new:
-            self.window.go_to(self.window.options["last"] or HOME)   # where you left off
+        elif new:       # where you left off: the last item selected, but not opened
+            last = self.window.options["last"]
+            self.window.view.quiet_start = True
+            if last and last != HOME and os.path.lexists(last):
+                self.window.view.go_to(os.path.dirname(last), select=os.path.basename(last))
+            else:
+                self.window.go_to(HOME)
         self._raise()
         return 0
 
