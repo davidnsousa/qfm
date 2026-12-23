@@ -1,5 +1,5 @@
-"""The drives' right-click menu in the sidebar: open, mount / unmount / eject, a new encrypted
-vault on it, rename, check and repair, format, properties. The work goes through drives.py
+"""The drives' right-click menu in the sidebar: open, mount / unmount / eject,
+rename, check and repair, format, properties. The work goes through drives.py
 (UDisks2) in worker threads; questions go to the prompt bar."""
 import os
 import threading
@@ -44,9 +44,6 @@ class DriveOps:
         if mount is not None and (mount.can_eject() or (drive is not None and drive.can_stop())):
             sink.item("Eject", lambda: self.win.eject(mount), "media-eject-symbolic")
         sink.separator()
-        if path and os.access(path, os.W_OK):
-            sink.item("New Encrypted Vault Here…", lambda: self.win.fileops.new_vault(dest=path),
-                      "channel-secure-symbolic")
         if has_fs:
             sink.item("Rename…", lambda: self._with_drive(device, self.rename), "document-edit-symbolic")
             sink.item("Check and Repair", lambda: self._with_drive(device, self.check), "emblem-ok-symbolic")
@@ -54,16 +51,6 @@ class DriveOps:
         sink.separator()
         sink.item("Properties", lambda: self._with_drive(device, lambda d: self.properties(row, device, d)),
                   "document-properties-symbolic")
-        menu.show_all()
-        menu.popup_at_pointer(event)
-        return True
-
-    def vault_menu(self, row, event):
-        menu = Gtk.Menu()
-        menu.attach_to_widget(self.win.sidebar, None)
-        sink = actions.MenuSink(menu)
-        sink.item("Open", lambda: self.win.go_to(row.path), "folder-open-symbolic")
-        sink.item("Lock Vault", lambda: self.win.lock_vault(row.vault), "changes-prevent-symbolic")
         menu.show_all()
         menu.popup_at_pointer(event)
         return True
@@ -101,11 +88,7 @@ class DriveOps:
         self._run(None, work, lambda drive, error: self.win.flash(error, error=True) if error else then(drive))
 
     def _leave(self, drive):
-        """Step out of the drive (open folders keep it busy); False if a vault on it is unlocked."""
-        for vault, _ in self.win.vaults.unlocked():
-            if any(vault.startswith(m + os.sep) for m in drive.all_mounts):
-                self.win.flash(f"Lock the vault {os.path.basename(vault)} first (it's on this drive)", error=True)
-                return False
+        """Step out of the drive (open folders keep it busy)."""
         column = self.win.view.focused_column
         if column is not None and any(column.path == m or column.path.startswith(m + os.sep) for m in drive.all_mounts):
             self.win.go_to(HOME)

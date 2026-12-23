@@ -166,23 +166,7 @@ class Icons:
             if pixbuf is not None:
                 return pixbuf
         color = colors.get(entry.path) if entry.is_dir else None
-        if entry.vault:
-            return self.vault_icon(size, color)
         return self.get(entry.content_type, size, color, entry.repo)
-
-    def vault_icon(self, size=16, color=None):
-        """An encrypted vault's folder: the theme's folder-locked icon, else a folder with a lock."""
-        key = ("vault", size, color)
-        if key not in self.cache:
-            info = self.theme.lookup_icon_for_scale("folder-locked", size, self.scale, Gtk.IconLookupFlags.FORCE_SIZE)
-            pixbuf = self._load(info) if info else None
-            if pixbuf is not None and color in COLORS:
-                pixbuf = tint(pixbuf, COLORS[color])
-            if pixbuf is None:
-                folder = self.get("inode/directory", size, color)
-                pixbuf = folder and self._mark(folder, size, "changes-prevent-symbolic")
-            self.cache[key] = pixbuf
-        return self.cache[key]
 
     def get_gicon(self, gicon, size=16):
         """An icon (an app's) at size, or None if the theme hasn't it."""

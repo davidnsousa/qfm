@@ -9,7 +9,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")  # else gi picks Gdk 4.0, which clashes with Gtk 3
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import actions, archive, clipboard, commands, fm1, media, style, trash, updates, vaults  # noqa: E402
+from . import actions, archive, clipboard, commands, fm1, media, style, trash, updates  # noqa: E402
 from .driveops import DriveOps  # noqa: E402
 from .fileops import FileOps  # noqa: E402
 from .columns import APPLICATIONS, HOME, Entry, MillerView, column_width, describe, git_branch, human_date, human_size, short_path  # noqa: E402
@@ -241,7 +241,6 @@ class Window(Gtk.ApplicationWindow):
         self._drag_watch = 0         # a drag out of a quick dialog: watching for it to leave
         self._hidden_at = None       # where the dialog was before a drag out hid it
         self.fileops = FileOps(self)
-        self.vaults = vaults.Vaults()     # the encrypted vaults this qfm has unlocked
         self.driveops = DriveOps(self)    # the drives' menu in the sidebar
         self._apply_window_hint()
         self.set_default_size(*self._mode_size(options["window_mode"]))
@@ -416,16 +415,11 @@ class Window(Gtk.ApplicationWindow):
         """Show path: a folder opens focused, a file is selected in its folder. remember: a jump
         Alt+← can come back from (steps between columns aren't: they stay in view)."""
         path = os.path.abspath(os.path.expanduser(path))
-        if path.startswith(vaults.MOUNT_ROOT) and self.vaults.vault_of(path) is None:
-            path = HOME                         # (a vault that's locked now)
-        vault = self._locked_vault(path)
         here = self.here()
         if remember and here and path not in (here[0], os.path.join(*here)):
             self.back.append(here)
             del self.back[:-50]
             self.forward.clear()
-        if vault:       # a locked vault (or in one) is selected: Enter or → asks its password
-            return self.view.go_to(os.path.dirname(vault), select=os.path.basename(vault))
         inside = None if os.path.exists(path) else archive.split(path)
         if inside and inside[1]:     # inside an archive: open a folder, select a file
             try:
@@ -523,15 +517,12 @@ class Window(Gtk.ApplicationWindow):
         for child in self.crumbs.get_children():
             child.destroy()
         parts = self._crumb_parts(path)
-        for i, (name, target, *icon) in enumerate(parts):
+        for i, (name, target) in enumerate(parts):
             if i:
                 sep = Gtk.Label(label="›")
                 sep.get_style_context().add_class("qfm-crumb-sep")
                 self.crumbs.pack_start(sep, False, False, 0)
             button = Gtk.Button(label=name, relief=Gtk.ReliefStyle.NONE, can_focus=False)
-            if icon:        # (an unlocked vault: a lock before its name)
-                button.set_image(Gtk.Image.new_from_icon_name(icon[0], Gtk.IconSize.MENU))
-                button.set_always_show_image(True)
             button.get_style_context().add_class("qfm-crumb")
             if i == len(parts) - 1:
                 button.get_style_context().add_class("current")
@@ -544,14 +535,8 @@ class Window(Gtk.ApplicationWindow):
         self._update_status()
 
     def _crumb_parts(self, path):
-        """[(label, folder)] for the path bar. In an unlocked vault: where the vault is, then the
-        vault (🔒), then the folders inside it."""
-        inside = self.vaults.vault_of(path)
-        if inside:
-            vault, mount = inside
-            parts = self._crumb_parts(os.path.dirname(vault)) + [(os.path.basename(vault), mount, "channel-secure-symbolic")]
-            rest, base = path[len(mount):].strip(os.sep), mount
-        elif trash.in_trash(path):
+        """[(label, folder)] for the path bar."""
+        if trash.in_trash(path):
             parts = [("Trash", trash.FILES)]
             rest = path[len(trash.FILES):].strip(os.sep)
             base = trash.FILES
@@ -583,8 +568,7 @@ class Window(Gtk.ApplicationWindow):
         self.many = list(many) if many else None
         self._update_status()
         if entry is not None:
-            inside = self.vaults.vault_of(entry.path)     # (in a vault: the vault, locked next time)
-            self.options["last"] = inside[0] if inside else entry.path
+            self.options["last"] = entry.path
             self._save_soon()
         if self._preview_timer:
             GLib.source_remove(self._preview_timer)
@@ -877,8 +861,6 @@ class Window(Gtk.ApplicationWindow):
                           "user-trash-symbolic" if trash.is_empty() else "user-trash-full-symbolic", "places")
         for device in self.devices():
             self._device_row(device)
-        for vault, mount in self.vaults.unlocked():
-            self._vault_row(vault, mount)
         for path in self.store.bookmarks:
             self._sidebar_row(os.path.basename(path) or path, path, None, "bookmarks")
         if not self.store.bookmarks:
@@ -959,95 +941,10 @@ class Window(Gtk.ApplicationWindow):
         row.add(box)
         self.sidebar.add(row)
 
-    def _vault_row(self, vault, mount):
-        """An unlocked vault, under the drives: click to open it, its lock button locks it."""
-        row = Gtk.ListBoxRow()
-        row.path, row.section, row.volume, row.vault = mount, "devices", None, vault
-        box = Gtk.Box(spacing=8)
-        row.icon = Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU)
-        box.pack_start(row.icon, False, False, 0)
-        box.pack_start(Gtk.Label(label=os.path.basename(vault), xalign=0, ellipsize=Pango.EllipsizeMode.END),
-                       True, True, 0)
-        row.set_tooltip_text(f"{short_path(vault)} - unlocked encrypted vault")
-        lock = Gtk.Button.new_from_icon_name("changes-prevent-symbolic", Gtk.IconSize.MENU)
-        lock.set_relief(Gtk.ReliefStyle.NONE)
-        lock.set_can_focus(False)
-        lock.set_tooltip_text("Lock")
-        lock.connect("clicked", lambda *_: self.lock_vault(vault))
-        box.pack_start(lock, False, False, 0)
-        row.add(box)
-        self.sidebar.add(row)
-
-    # -- encrypted vaults -----------------------------------------------------
-
-    def unlock_vault(self, vault, password=None, then_move=None, wrong=False, then=None):
-        """Open the vault folder: shown at once if it's unlocked, else its password is asked and it's
-        unlocked first. then_move: paths to move into it once it's open. then(mount): called
-        instead of showing it (a drop or paste onto the vault)."""
-        name = os.path.basename(vault)
-        mount = self.vaults.mount_of(vault)
-        if mount:
-            return then(mount) if then else self._show_vault(mount, then_move)
-        if vaults.cli() is None:
-            return self.flash(vaults.HELP_INSTALL, error=True)
-        if password is None:
-            return self.prompt.ask_password(
-                f"Password for the vault {name}:", lambda text: self.unlock_vault(vault, text, then_move, then=then),
-                "Unlock", detail="Wrong password - try again" if wrong else "It's encrypted (a Cryptomator vault)",
-                icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU))
-
-        def done(mount, error):
-            if error == "Wrong password":
-                self.unlock_vault(vault, None, then_move, wrong=True, then=then)
-            elif error:
-                self.flash(f"Could not unlock {name}: {error}", error=True)
-            else:
-                self.rebuild_sidebar()
-                self.flash(f"Unlocked {name} - it locks again when qfm closes, or with its lock in the sidebar")
-                if then:
-                    then(mount)
-                else:
-                    self._show_vault(mount, then_move)
-            return False
-
-        self.flash(f"Unlocking {name}…")
-        self.vaults.unlock(vault, password, done)
-
-    def _locked_vault(self, path):
-        """The locked vault path is (or is in), else None - never shown from inside."""
-        probe = path
-        while probe and probe != os.sep:
-            if os.path.isdir(probe) and vaults.is_vault(probe):
-                return None if self.vaults.mount_of(probe) else probe
-            probe = os.path.dirname(probe)
-        return None
-
-    def _show_vault(self, mount, then_move=None):
-        self.go_to(mount)
-        if then_move:
-            self.fileops.transfer("cut", then_move, mount)
-
-    def lock_vault(self, vault):
-        """Lock an unlocked vault: qfm first steps out of it, to the vault folder."""
-        mount, name = self.vaults.mount_of(vault), os.path.basename(vault)
-        if mount is None:
-            return
-        if any(c.path == mount or c.path.startswith(mount + os.sep) for c in self.view.columns):
-            self.view.go_to(os.path.dirname(vault), select=name)
-
-        def done(error):
-            self.rebuild_sidebar()
-            self.flash(f"Could not lock {name}: {error}" if error else f"Locked {name}", error=bool(error))
-            return False
-
-        self.vaults.lock(vault, done)
-
     def _on_sidebar_activated(self, listbox, row):
         if getattr(row, "volume", None) is not None:
             return self.mount(row.volume)
-        if row.path and self._locked_vault(row.path) == row.path:
-            self.unlock_vault(row.path)     # (a bookmarked vault: clicking it is opening it)
-        elif row.path:
+        if row.path:
             self.go_to(row.path)
 
     def mount(self, volume):
@@ -1069,19 +966,6 @@ class Window(Gtk.ApplicationWindow):
         """Eject (or unmount) a drive; if qfm was showing it, go home."""
         root = mount.get_root().get_path() or ""
         name = mount.get_name()
-        on_it = [v for v, _ in self.vaults.unlocked() if root and v.startswith(root + os.sep)]
-        if on_it:       # vaults unlocked from this drive keep it busy: lock them, then eject
-            if any(c.path.startswith(self.vaults.mount_of(on_it[0])) for c in self.view.columns):
-                self.go_to(HOME)
-
-            def locked(error):
-                self.rebuild_sidebar()
-                if error:
-                    self.flash(f"Could not lock {os.path.basename(on_it[0])}: {error}", error=True)
-                else:
-                    self.eject(mount)
-                return False
-            return self.vaults.lock(on_it[0], locked)
         column = self.view.focused_column
         if column is not None and root and (column.path == root or column.path.startswith(root + os.sep)):
             self.go_to(HOME)     # let go of it first: open folders keep a drive busy
@@ -1207,12 +1091,10 @@ class Window(Gtk.ApplicationWindow):
 
     def _on_sidebar_button(self, listbox, event):
         """Right-click on a bookmark: Open, Remove Bookmark. On a Frequent folder: Open,
-        Bookmark, Remove from Frequent. On a drive or an unlocked vault: their menu (driveops)."""
+        Bookmark, Remove from Frequent. On a drive: its menu (driveops)."""
         if event.type != Gdk.EventType.BUTTON_PRESS or event.get_button()[1] != 3:
             return False
         row = listbox.get_row_at_y(int(event.y))
-        if row is not None and getattr(row, "vault", None):
-            return self.driveops.vault_menu(row, event)
         if row is not None and getattr(row, "device", None):
             return self.driveops.menu(row, event)
         if row is None or getattr(row, "section", None) not in ("bookmarks", "frequent") or not row.path:
@@ -2080,7 +1962,6 @@ class App(Gtk.Application):
         new = self.window is None
         if new:
             archive.clean_temp()      # files opened from archives more than a day ago
-            vaults.clean_leftovers()  # mount points of vaults a crashed qfm had open
             style.install()
             self.window = Window(self)
             self.window.start()
@@ -2089,7 +1970,7 @@ class App(Gtk.Application):
                 self.fm1.start(self.get_dbus_connection())
         if args:
             self.window.go_to(args[0])
-        elif new:       # where you left off: the last item selected (a locked vault stays locked)
+        elif new:       # where you left off: the last item selected
             last = self.window.options["last"]
             if last and last != HOME and os.path.lexists(last):
                 self.window.view.go_to(os.path.dirname(last), select=os.path.basename(last))
@@ -2099,8 +1980,6 @@ class App(Gtk.Application):
         return 0
 
     def do_shutdown(self):
-        if self.window is not None:
-            self.window.vaults.lock_all()   # nothing stays decrypted after qfm
         clipboard.hand_over()      # what qfm copied stays pasteable after it quits
         Gtk.Application.do_shutdown(self)
 

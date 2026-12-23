@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import archive, clipboard, templates, trash as trashcan, vaults
+from . import agecrypt, archive, clipboard, templates, trash as trashcan
 from .transfer import Job, copy_item
 from .columns import Entry, human_date, human_size, short_path
 
@@ -487,25 +487,8 @@ class FileOps:
         mode, sources = clip
         self.transfer(mode, sources, column.path, clip)
 
-    def vault_dest(self, dest):
-        """Where things sent to dest really go: an unlocked vault's decrypted contents for a vault
-        folder (never its encrypted files); (dest, the locked vault to unlock first or None)."""
-        probe = dest
-        while probe and probe != os.sep:
-            if vaults.is_vault(probe):
-                if probe != dest:
-                    raise ValueError("That's inside a vault's encrypted files - put things in the vault instead")
-                mount = self.win.vaults.mount_of(probe)
-                return (mount, None) if mount else (dest, probe)
-            probe = os.path.dirname(probe)
-        return dest, None
-
     def can_transfer(self, mode, sources, dest):
         """None if sources can be copied ("copy") or moved ("cut") into dest, else why not."""
-        try:
-            dest, _ = self.vault_dest(dest)
-        except ValueError as err:
-            return str(err)
         for source in sources:
             if os.path.isdir(source) and (dest == source or dest.startswith(source + os.sep)):
                 return f"Can't put {os.path.basename(source)} inside itself"
@@ -519,9 +502,6 @@ class FileOps:
         problem = self.can_transfer(mode, sources, dest)
         if problem:
             return self.win.flash(problem, error=True)
-        dest, locked = self.vault_dest(dest)
-        if locked:       # a locked vault: unlocked first, then they go inside it (never next to its files)
-            return self.win.unlock_vault(locked, then=lambda mount: self.transfer(mode, sources, mount, clip))
         sources = [s for s in sources if not (mode == "cut" and os.path.dirname(s) == dest)]
         if not sources:
             return self.win.flash("Already in this folder")
@@ -873,68 +853,99 @@ class FileOps:
 
         in_background(self.win, f"Compressing {self._what(targets)}…", work, done)
 
-    # -- encrypted vaults (Cryptomator) ---------------------------------------
+    # -- encrypting files (age) ---------------------------------------------
 
-    def new_vault(self, then_move=None, dest=None):
-        """A new encrypted vault in dest (default: the focused folder): name, then password
-        (twice); it's unlocked and shown right away. then_move: paths to move into it once it's open."""
-        if dest is None:
-            column = self._column()
-            if column is None or not self._writable():
-                return
-            dest = column.path
-        if vaults.cli() is None:
-            return self.win.flash(vaults.HELP_INSTALL, error=True)
-        icon = Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU)
-
-        def named(name):
-            if name_error(name):
-                return name_error(name)
-            path = os.path.join(dest, name)
-            if os.path.lexists(path):
-                return f"{name} already exists"
-
-            def password(text):
-                self._make_vault(path, text, then_move)
-            self.win.prompt.ask_password(
-                f"Password for the vault {name}:", password, "Create", repeat=True, icon=icon,
-                detail="There's no way to open it without this password - keep it somewhere safe")
-
-        self.win.prompt.ask_text("New encrypted vault:", unique_name(dest, "Vault", True), named, "Next",
-                                 check=lambda name: name_problem(dest, name), icon=icon)
-
-    def _make_vault(self, path, password, then_move):
-        name, dest = os.path.basename(path), os.path.dirname(path)
-        result = []
-
-        def work():
-            result.append(vaults.create(path, password))
-
-        def done(error):
-            error = error or result[0]
-            if error:
-                return self.win.flash(f"Could not create the vault: {error}", error=True) and False
-            self._select_in(dest, [name])
-            self.win.unlock_vault(path, password, then_move=then_move)
-            return False
-
-        in_background(self.win, f"Creating the vault {name}…", work, done)
-
-    def move_into_vault(self):
-        """Move the selection into an unlocked vault (or a new one next to it)."""
+    def encrypt(self):
+        """Encrypt the selected files with a password (age), each into "name.age" next to it. The
+        originals are then deleted for good (not to the trash, where they'd stay readable),
+        unless "Keep the originals" is ticked."""
         targets = self.win.targets()
         if not targets or not self._writable():
             return
-        paths = [e.path for e in targets]
-        here = self.win.vaults.vault_of(paths[0])
-        choices = [(None, os.path.basename(vault), lambda m=mount: self.transfer("cut", paths, m))
-                   for vault, mount in self.win.vaults.unlocked() if here is None or here[0] != vault]
-        choices.append((None, "New Vault…", lambda: self.new_vault(then_move=paths)))
-        detail = ("Each one is copied in encrypted, then the original is deleted (not to the trash)"
-                  if len(choices) > 1 else "No other vault is unlocked: make a new one here, or unlock one first")
-        self.win.prompt.choose(f"Move {self._what(targets)} into which vault?",
-                               choices, detail=detail,
-                               icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU))
+        if any(e.is_dir for e in targets):
+            return self.win.flash("Only files can be encrypted - compress a folder first, then encrypt the archive",
+                                  error=True)
+        if agecrypt.program() is None:
+            return self.win.flash(agecrypt.HELP_INSTALL, error=True)
+        keep = Gtk.CheckButton(label="Keep the originals")
+
+        def given(password):
+            self._encrypt(targets, password, keep.get_active())
+
+        self.win.prompt.ask_password(
+            f"Password to encrypt {self._what(targets)}:", given, "Encrypt", repeat=True, extra=keep,
+            icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU),
+            detail="There's no way to open it without this password - keep it somewhere safe")
+
+    def _encrypt(self, targets, password, keep):
+        made, failed = [], []
+
+        def work():
+            for e in targets:
+                folder = os.path.dirname(e.path)
+                name = unique_name(folder, e.name + agecrypt.SUFFIX, False)
+                try:
+                    agecrypt.encrypt(e.path, os.path.join(folder, name), password)
+                    if not keep:
+                        os.remove(e.path)
+                    made.append((folder, name))
+                except (agecrypt.Error, OSError) as err:
+                    failed.append(f"{e.display}: {getattr(err, 'strerror', None) or err}")
+
+        def done(error):
+            self._after_age(made, failed, error, "Encrypted", "encrypt")
+            return False
+
+        in_background(self.win, f"Encrypting {self._what(targets)}…", work, done)
+
+    def decrypt(self, targets=None, wrong=False):
+        """Decrypt the selected .age files (age), each next to itself without the .age; the
+        encrypted files stay."""
+        targets = targets or [e for e in self.win.targets() if not e.is_dir and agecrypt.is_encrypted(e.name)]
+        if not targets or not self._writable():
+            return
+        if agecrypt.program() is None:
+            return self.win.flash(agecrypt.HELP_INSTALL, error=True)
+
+        def given(password):
+            self._decrypt(targets, password)
+
+        self.win.prompt.ask_password(
+            f"Password for {self._what(targets)}:", given, "Decrypt",
+            icon=Gtk.Image.new_from_icon_name("channel-secure-symbolic", Gtk.IconSize.MENU),
+            detail="Wrong password - try again" if wrong else "It's encrypted (age)")
+
+    def _decrypt(self, targets, password):
+        made, failed, wrong = [], [], []
+
+        def work():
+            for e in targets:
+                folder = os.path.dirname(e.path)
+                name = unique_name(folder, e.name[:-len(agecrypt.SUFFIX)], False)
+                try:
+                    agecrypt.decrypt(e.path, os.path.join(folder, name), password)
+                    made.append((folder, name))
+                except agecrypt.WrongPassword:
+                    wrong.append(e)
+                except (agecrypt.Error, OSError) as err:
+                    failed.append(f"{e.display}: {getattr(err, 'strerror', None) or err}")
+
+        def done(error):
+            self._after_age(made, failed, error, "Decrypted", "decrypt")
+            if wrong and not error:
+                self.decrypt(wrong, wrong=True)     # (asked again for the ones it didn't open)
+            return False
+
+        in_background(self.win, f"Decrypting {self._what(targets)}…", work, done)
+
+    def _after_age(self, made, failed, error, did, do):
+        for folder in {f for f, _ in made}:
+            self._select_in(folder, [n for f, n in made if f == folder])
+        if error or failed:
+            problem = error or (failed[0] if len(failed) == 1 else f"{len(failed)} files failed - {failed[0]}")
+            self.win.flash(f"Could not {do}: {problem}", error=True)
+        elif made:
+            self.win.flash(f"{did} {made[0][1] if len(made) == 1 else f'{len(made)} files'}")
 
     # -- the trash -----------------------------------------------------------
 

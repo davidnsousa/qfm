@@ -50,7 +50,7 @@ SHORTCUTS = [
         ("Trash", "browse it; menu: Restore, Delete Permanently, Empty Trash"),
         ("Delete (in the trash)", "delete for good (asks y / n)"),
         ("a drive", "click to open (mounts it if needed); its ⏏ button ejects it"),
-        ("right-click a drive", "rename, check and repair, format, properties, a vault on it…"),
+        ("right-click a drive", "rename, check and repair, format, properties…"),
     ]),
     ("Archives", [
         ("→ on a .docx, .epub, .jar… (faint ›)", "look inside it like an archive (Enter opens it as usual)"),
@@ -58,12 +58,11 @@ SHORTCUTS = [
         ("Ctrl+C, then Ctrl+V in a folder", "extract what's selected inside it"),
         ("menu: Compress… / Extract Here / Extract To…", "make or unpack archives"),
     ]),
-    ("Encrypted vaults (Cryptomator)", [
-        ("menu: New Encrypted Vault…", "a folder where everything (names too) is encrypted with a password"),
-        ("→ / Enter on a vault (lock icon)", "unlock it with its password and open it"),
-        ("menu: Move into Vault…", "move the selection into an unlocked vault (or a new one)"),
-        ("an unlocked vault in the sidebar", "click to open; its lock button locks it (closing qfm locks all)"),
-        ("on other computers and phones", "open the same vault with the Cryptomator app"),
+    ("Encrypting files (age)", [
+        ("menu: Encrypt…", "encrypt the selected files with a password into name.age (originals deleted)"),
+        ("menu: Decrypt… (on .age files)", "decrypt them next to themselves (the .age files stay)"),
+        ("a folder", "compress it first, then encrypt the archive"),
+        ("in a terminal", "age -p file > file.age   ·   age -d file.age > file"),
     ]),
     ("Bookmarks and colors", [
         ("Ctrl+D", "bookmark / unbookmark the selection"),

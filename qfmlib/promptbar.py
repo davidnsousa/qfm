@@ -121,9 +121,10 @@ class PromptBar(Gtk.Revealer):
         self._show(entry)
         entry.select_region(*(select or (0, -1)))
 
-    def ask_password(self, label, on_ok, ok_label="OK", repeat=False, detail=None, icon=None):
+    def ask_password(self, label, on_ok, ok_label="OK", repeat=False, detail=None, icon=None, extra=None):
         """A password, typed hidden. repeat: a second field it must match (for a new one).
-        on_ok(password) returns what's wrong (the question stays) or None."""
+        extra: a widget shown after it (an option). on_ok(password) returns what's wrong (the
+        question stays) or None."""
         middle = self._start("text", label, ok_label, on_ok, icon=icon)
         if detail:
             note = Gtk.Label(label=detail, xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -139,6 +140,8 @@ class PromptBar(Gtk.Revealer):
         show = Gtk.CheckButton(label="Show")
         show.connect("toggled", lambda b: [e.set_visibility(b.get_active()) for e in entries])
         middle.pack_start(show, False, False, 0)
+        if extra is not None:
+            middle.pack_start(extra, False, False, 0)
         self._value = lambda: (entries[0].get_text(),)
 
         def changed(*_):

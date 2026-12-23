@@ -16,7 +16,7 @@ gi.require_version("GtkSource", "4")
 gi.require_version("Poppler", "0.18")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkSource, Pango, Poppler  # noqa: E402
 
-from . import archive, media, models, thumbs, trash  # noqa: E402
+from . import agecrypt, archive, media, models, thumbs, trash  # noqa: E402
 from .columns import ATTRIBUTES, Entry, describe, human_date, human_size, short_path, sort_entries  # noqa: E402
 
 TEXT_LIMIT = 256 * 1024       # bytes of a text file shown
@@ -30,7 +30,7 @@ GRID_LIMIT = 24               # thumbnails loaded at a time (more as the grid is
 GRID_CELL = 80                # their size, in pixels
 SIZE_SECONDS = 1.5            # time spent adding up a folder's total size before showing "so far"
 # the Preview tab's one line: these properties, worded so they read without their names
-SUMMARY = (("Vault", "{}"), ("Size", "{}"), ("Dimensions", "{}"), ("Pages", "{} pages"), ("Duration", "{}"),
+SUMMARY = (("Encrypted", "{}"), ("Size", "{}"), ("Dimensions", "{}"), ("Pages", "{} pages"), ("Duration", "{}"),
            ("Triangles", "{} triangles"), ("Contains", "{}"), ("Items", "{} items"), ("Total size", "{}"),
            ("Files", "{} files"), ("Folders", "{} folders"))
 PERMISSION_BITS = (("Owner", (stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR)),
@@ -66,11 +66,11 @@ VECTOR_DPI = 110                   # PostScript pages are rendered at this resol
 
 
 def kind_of(entry):
-    """How to preview entry: vault, folder, archive, image, pdf, vector, model, media, text, maybe-text or None."""
-    if entry.is_dir and entry.vault:
-        return "vault"
+    """How to preview entry: folder, encrypted, archive, image, pdf, vector, model, media, text, maybe-text or None."""
     if entry.is_dir:
         return "folder"
+    if agecrypt.is_encrypted(entry.name):
+        return "encrypted"
     if entry.archive is None and archive.is_archive(entry.name):
         return "archive"
     if entry.size == 0 or (entry.archive is not None and entry.size > ARCHIVED_LIMIT):
@@ -821,11 +821,9 @@ class Preview(Gtk.Box):
                 elif kind == "folder":
                     extra = [("Items", count_items(source, show_hidden)),
                              total_row(*folder_size([source], time.monotonic() + SIZE_SECONDS))]
-                elif kind == "vault":
-                    unlocked = self.window.vaults.mount_of(entry.path)
-                    extra = [("Vault", "Unlocked - Enter or → opens it" if unlocked
-                              else "Locked - Enter or → asks its password"),
-                             ("Elsewhere", "opens with the Cryptomator app (Windows, macOS, Linux, phones)")]
+                elif kind == "encrypted":
+                    extra = [("Encrypted", "with a password (age) - menu: Decrypt…"),
+                             ("Elsewhere", "age -d on any computer with age")]
                 elif kind == "archive":
                     files, folders, size = archive.listing(source).totals()
                     extra = [("Contains", f"{files} file{'s' if files != 1 else ''}, "
@@ -996,7 +994,7 @@ class Preview(Gtk.Box):
     def _basic_rows(self, entry):
         """Kind and size first (the worker adds dimensions, duration, … after them), then where
         it is, dates, permissions, owner, disk. Things inside archives only have what the archive keeps."""
-        rows = [("Kind", "Encrypted vault" if entry.vault else "Folder" if entry.is_dir
+        rows = [("Kind", "Folder" if entry.is_dir
                  else describe(entry.content_type))]
         if not entry.is_dir:
             rows.append(("Type", entry.content_type))

@@ -5,7 +5,7 @@ import shutil
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from . import archive, clipboard, commands
+from . import agecrypt, archive, clipboard, commands
 from .columns import describe
 from . import templates
 from .store import COLORS
@@ -457,13 +457,7 @@ def fill_actions(menu, win, entry, entries):
     default, apps = apps_for(types)
     several = len(entries) > 1
 
-    if not several and entry.vault:
-        if win.vaults.mount_of(entry.path):
-            menu.item("Open", win.go_into_selection, "folder-open-symbolic", Gdk.KEY_Return)
-            menu.item("Lock Vault", lambda: win.lock_vault(entry.path), "changes-prevent-symbolic")
-        else:
-            menu.item("Unlock Vault…", win.go_into_selection, "changes-allow-symbolic", Gdk.KEY_Return)
-    elif not several and entry.is_dir:
+    if not several and entry.is_dir:
         menu.item("Open", win.go_into_selection, "folder-open-symbolic", Gdk.KEY_Return)
     elif default:
         menu.item(f"Open with {default.get_display_name()}", lambda: launch(win, default, entries),
@@ -524,7 +518,6 @@ def fill_actions(menu, win, entry, entries):
         menu.item("Paste as Link", ops.paste_links, "insert-link-symbolic", Gdk.KEY_V, ctrl | shift)
         menu.item("New Folder…", ops.new_folder, "folder-new-symbolic", Gdk.KEY_N, ctrl | shift)
         menu.item("New File…", ops.new_file, "document-new-symbolic", Gdk.KEY_n, ctrl)
-        menu.item("New Encrypted Vault…", ops.new_vault, "channel-secure-symbolic")
         new_from = menu.submenu("New From Template", "document-new-symbolic")
         for name, source in templates.available():
             is_dir = isinstance(source, str) and os.path.isdir(source)
@@ -548,8 +541,10 @@ def fill_actions(menu, win, entry, entries):
         menu.separator()
     if targets and not read_only:
         menu.item("Compress…", ops.compress, "package-x-generic-symbolic")
-        if not any(e.vault for e in targets):
-            menu.item("Move into Vault…", ops.move_into_vault, "channel-secure-symbolic")
+        if all(not e.is_dir and agecrypt.is_encrypted(e.name) for e in targets):
+            menu.item("Decrypt…", ops.decrypt, "changes-allow-symbolic")
+        elif not any(e.is_dir for e in targets):
+            menu.item("Encrypt…", ops.encrypt, "channel-secure-symbolic")
     if archives and len(archives) == len(targets):
         menu.item("Extract Here", ops.extract_here, "archive-extract-symbolic")
     if (archives and len(archives) == len(targets)) or (ops.in_archive() and targets):

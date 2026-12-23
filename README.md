@@ -26,14 +26,13 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
   Documents and packages that are archives inside (Office and LibreOffice files, EPUB,
   comic books, JAR, APK, wheels, 3MF…) open normally with Enter; → looks inside them.
   Password-protected archives ask for their password when you open or extract something.
-- Encrypted vaults ([Cryptomator](https://cryptomator.org) format): **New Encrypted Vault…**
-  makes a folder where everything, file names included, is encrypted with a password. It can
-  live anywhere, a USB stick included. Enter on a vault asks its password and opens it like a
-  normal folder; **Move into Vault…** puts files in. Unlocked vaults are listed in the sidebar
-  with a lock button, and closing qfm locks them all. On other computers and phones the same
-  vault opens with the Cryptomator app (Windows, macOS, Linux, Android, iOS).
+- Encrypting files with a password ([age](https://age-encryption.org)): **Encrypt…** in the
+  right-click menu turns the selected files into `name.age` and deletes the originals for good
+  (tick "Keep the originals" to keep them); **Decrypt…** on `.age` files puts the decrypted
+  files next to them. For a folder, compress it first and encrypt the archive. They're
+  ordinary age files: `age -d file.age > file` opens them on any computer with age.
 - Drives (USB sticks, SD cards, external disks) have a right-click menu in the sidebar: Open,
-  Open in Terminal, Unmount, Eject, New Encrypted Vault Here, Rename, Check and Repair,
+  Open in Terminal, Unmount, Eject, Rename, Check and Repair,
   Format (exFAT, FAT32, NTFS or ext4) and Properties. Only removable drives can be formatted,
   never the system disk. A stick with nothing readable on it is listed as unformatted.
 - Optional thumbnails in the columns for images, PDFs and 3D models (and videos with a
@@ -82,9 +81,8 @@ A keyboard-driven file manager for Linux (GTK3) with Miller columns.
 
 ## Requirements
 
-Arch Linux and X11. `install.sh` installs the required packages with pacman. For encrypted
-vaults it also downloads the official [Cryptomator CLI](https://github.com/cryptomator/cli)
-(about 45 MB, checked against its published checksum) into `/opt/qfm/cryptomator-cli`.
+Arch Linux and X11. `install.sh` installs the required packages with pacman, `age` (for
+encrypting files) included.
 
 ## Install
 

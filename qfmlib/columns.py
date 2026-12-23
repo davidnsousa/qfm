@@ -6,7 +6,7 @@ import time
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import archive, style, thumbs, trash, vaults
+from . import archive, style, thumbs, trash
 
 ATTRIBUTES = ",".join((
     "standard::name", "standard::display-name", "standard::type", "standard::size",
@@ -50,14 +50,13 @@ class Entry:
     """One file or folder."""
     __slots__ = ("name", "display", "path", "is_dir", "size", "modified", "created",
                  "content_type", "hidden", "symlink", "key",
-                 "archive", "inner", "browsable", "container", "repo", "app", "vault")
+                 "archive", "inner", "browsable", "container", "repo", "app")
     # archive/inner: for something inside an archive, the archive file and its member path
     # (else None). browsable: opens as a column - folders, archive files and containers.
     # container: a file that's an archive inside (a .docx, .epub…): → browses it, Enter opens it,
     # selecting it doesn't open its column. app: in an applications folder, the app a .desktop
     # file is (Gio.DesktopAppInfo: shown by its name and icon, Enter starts it), else None. repo: a folder
-    # that's a git repository (set after listing, see Column._check_repos). vault: a folder that's an
-    # encrypted (Cryptomator) vault: → / Enter unlock it (window.unlock_vault) instead of showing its insides
+    # that's a git repository (set after listing, see Column._check_repos).
 
     @classmethod
     def from_info(cls, folder, info):
@@ -79,7 +78,6 @@ class Entry:
         e.container = not e.is_dir and archive.is_container(e.name)
         e.browsable = e.is_dir or e.container or archive.is_archive(e.name)
         e.repo = False
-        e.vault = e.is_dir and vaults.is_vault(e.path)
         e.app = None
         if folder in APP_FOLDERS and e.name.endswith(".desktop") and not e.is_dir:
             try:
@@ -107,7 +105,7 @@ class Entry:
         e.key = GLib.utf8_collate_key_for_filename(m.name, -1)
         e.archive, e.inner = archive_path, m.inner
         e.browsable = m.is_dir      # (archives inside archives aren't browsed)
-        e.container = e.vault = False
+        e.container = False
         e.app = None
         e.repo = False
         return e
@@ -942,15 +940,7 @@ class MillerView(Gtk.ScrolledWindow):
             return self.add_column(entry.path, entry.archive, entry.inner)
         if not entry.is_dir:
             return self.add_column(entry.path, entry.path, "")
-        return self.add_column(self._inside(entry))
-
-    def _inside(self, entry):
-        """The folder entry's column shows: an unlocked vault's decrypted folder, else entry's own."""
-        return (entry.vault and self.window.vaults.mount_of(entry.path)) or entry.path
-
-    def _opens(self, entry):
-        """Does entry open as a column (a locked vault doesn't: it asks its password first)?"""
-        return entry.browsable and not (entry.vault and not self.window.vaults.mount_of(entry.path))
+        return self.add_column(entry.path)
 
     def add_column(self, path, archive_path=None, inner=None):
         column = Column(self, path, archive_path, inner)
@@ -985,7 +975,7 @@ class MillerView(Gtk.ScrolledWindow):
         the placeholder holds its place, so the preview doesn't widen and shrink back."""
         focused, has_next = self.focused_column, self.focus_index + 1 < len(self.columns)
         opening = (focused is not None and focused.selected is not None
-                   and self._opens(focused.selected) and not focused.selected.container
+                   and focused.selected.browsable and not focused.selected.container
                    and len(focused.marked) <= 1)
         for i, column in enumerate(self.columns):
             column.separator.set_visible(i > 0)
@@ -997,10 +987,6 @@ class MillerView(Gtk.ScrolledWindow):
         """Show the folder path (columns from ~ or / down to it), focused.
         select: a name in it to select and focus instead of its first entry."""
         path = os.path.normpath(path)
-        inside = self.window.vaults.vault_of(path)
-        if inside:      # in an unlocked vault: shown from where the vault is, through the vault
-            vault, mount = inside
-            path = os.path.join(vault, os.path.relpath(path, mount)) if path != mount else vault
         if trash.in_trash(path):
             base = trash.FILES           # the trash starts its own row of columns
         elif path == HOME or path.startswith(HOME + os.sep):
@@ -1033,7 +1019,7 @@ class MillerView(Gtk.ScrolledWindow):
         if len(names) == 1 and self._focus_selected:
             self.focus(column)
             self.selected(column, entry)
-        elif self._opens(entry) and (len(names) > 1 or not entry.container):   # (a container: only on the way)
+        elif entry.browsable and (len(names) > 1 or not entry.container):   # (a container: only on the way)
             self.window.selection_changed(entry)
             self.add_column_for(entry).pending = names[1:]
         else:
@@ -1071,7 +1057,7 @@ class MillerView(Gtk.ScrolledWindow):
         self.truncate(self.columns.index(column))
         many = column.marked if len(column.marked) > 1 else None
         self.window.selection_changed(entry, many)
-        if entry is not None and self._opens(entry) and not entry.container and not many:
+        if entry is not None and entry.browsable and not entry.container and not many:
             self._open_timer = GLib.timeout_add(OPEN_DELAY, self._open_child, column, entry)
 
     def updated(self, column, entry):
@@ -1094,10 +1080,8 @@ class MillerView(Gtk.ScrolledWindow):
         entry = column.selected
         if entry is None or not entry.browsable or len(column.marked) > 1:
             return
-        if not self._opens(entry):
-            return self.window.unlock_vault(entry.path)     # (a locked vault)
         index = self.columns.index(column)
-        if index + 1 < len(self.columns) and self.columns[index + 1].path == self._inside(entry):
+        if index + 1 < len(self.columns) and self.columns[index + 1].path == entry.path:
             child = self.columns[index + 1]
             if child.loaded:
                 self.focus(child)
@@ -1156,11 +1140,7 @@ class MillerView(Gtk.ScrolledWindow):
             action = move
         elif sources:
             try:
-                self.window.fileops.vault_dest(dest)   # (refuses a vault's encrypted insides)
-                # (a vault counts as the disk it's on, locked or unlocked)
                 action = move if os.stat(sources[0]).st_dev == os.stat(dest).st_dev else copy
-            except ValueError:
-                return 0
             except OSError:
                 action = copy
         else:
